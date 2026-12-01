@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Đóng Gói Shopee — Quét Mã Vận Đơn</title>
+<meta name="theme-color" content="#ee4d2d">
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+  body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+  #reader video{border-radius:1rem}
+  .qty{font-size:4.2rem;line-height:1;font-weight:900}
+  @keyframes pop{0%{transform:scale(.96);opacity:.4}100%{transform:scale(1);opacity:1}}
+  .pop{animation:pop .18s ease-out}
+  @keyframes blink{0%,100%{opacity:1}50%{opacity:.35}}
+  .blink{animation:blink 1s infinite}
+</style>
+</head>
+<body class="bg-slate-100 min-h-screen pb-24">
+
+<!-- HEADER -->
+<header class="bg-[#ee4d2d] text-white sticky top-0 z-40 shadow">
+  <div class="max-w-2xl mx-auto px-4 py-3 flex items-center justify-between">
+    <div>
+      <h1 class="font-extrabold text-lg leading-tight">📦 Đóng Gói Shopee</h1>
+      <p class="text-xs text-white/85">Quét mã vận đơn → hiện đúng món cần lấy</p>
+    </div>
+    <div class="text-right text-xs">
+      <div>Đã đóng hôm nay</div>
+      <div id="statPacked" class="text-2xl font-black leading-none">0</div>
+    </div>
+  </div>
+</header>
+
+<main class="max-w-2xl mx-auto px-3 sm:px-4 space-y-3 mt-3">
+
+  <!-- INPUT -->
+  <section class="bg-white rounded-2xl shadow p-4 space-y-3">
+    <label class="font-bold text-slate-700 text-sm">Mã vận đơn (quét súng barcode / nhập tay / dán)</label>
+    <div class="flex gap-2">
+      <input id="trackingInput" type="text" inputmode="text" autocomplete="off" autofocus
+        placeholder="VD: SPXVN06975227618C"
+        class="flex-1 min-w-0 border-2 border-slate-300 focus:border-[#ee4d2d] outline-none rounded-xl px-3 py-3 text-lg font-mono font-bold uppercase">
+      <button id="btnLookup" class="bg-[#ee4d2d] text-white font-bold px-4 rounded-xl active:scale-95 transition shrink-0">Tra cứu</button>
+    </div>
+    <div class="flex gap-2">
+      <button id="btnScan" class="flex-1 bg-slate-900 text-white font-bold py-3 rounded-xl active:scale-[.98] transition">📷 Mở camera quét QR / Barcode</button>
+      <button id="btnStopScan" class="hidden flex-1 bg-red-600 text-white font-bold py-3 rounded-xl">⏹ Dừng camera</button>
+    </div>
+    <div id="readerWrap" class="hidden"><div id="reader" class="overflow-hidden rounded-2xl"></div>
+      <p class="text-xs text-slate-500 mt-1 text-center">Đưa QR / mã vạch trên phiếu in vào khung. Quét được cả SPX, J&T, GHN… miễn là mã vận đơn có trên Sheet.</p>
+    </div>
+    <div id="statusLine" class="text-sm text-slate-500 min-h-[1.25rem]"></div>
+  </section>
+
+  <!-- ALERT -->
+  <div id="alertBox" class="hidden rounded-2xl p-4 font-bold text-center pop"></div>
+
+  <!-- RESULT -->
+  <section id="result" class="hidden space-y-3"></section>
+
+  <!-- ACTION -->
+  <section id="actionBox" class="hidden bg-white rounded-2xl shadow p-4 space-y-2">
+    <button id="btnPacked" class="w-full bg-green-600 text-white text-xl font-black py-4 rounded-2xl active:scale-[.98] transition">✅ ĐÃ ĐÓNG GÓI XONG</button>
+    <button id="btnNext" class="w-full bg-slate-200 text-slate-800 font-bold py-3 rounded-2xl active:scale-[.98] transition">➡️ Quét đơn tiếp theo</button>
+    <p class="text-xs text-slate-500 text-center">Bấm “Đã đóng gói xong” → app cấp <b>số kiện</b>, ghi số đó lên phiếu/kiện. Đơn hủy sau này quét lại sẽ báo đỏ + cho biết kiện số mấy để tìm ra.</p>
+  </section>
+
+  <!-- HISTORY -->
+  <section class="bg-white rounded-2xl shadow p-4">
+    <div class="flex items-center justify-between">
+      <h2 class="font-bold text-slate-700">Lịch sử hôm nay (<span id="statScanned">0</span> lượt quét)</h2>
+      <button id="btnClearHistory" class="text-xs text-red-600 font-bold">Xoá lịch sử</button>
+    </div>
+    <div id="history" class="mt-2 divide-y text-sm"></div>
+    <p id="historyEmpty" class="text-slate-400 text-sm mt-2">Chưa quét đơn nào.</p>
+  </section>
+
+  <!-- SETTINGS -->
+  <details class="bg-white rounded-2xl shadow p-4 text-sm">
+    <summary class="font-bold text-slate-700 cursor-pointer">⚙️ Cài đặt API (bấm để mở)</summary>
+    <div class="space-y-2 mt-3">
+      <label class="block">Apps Script URL<input id="cfgUrl" class="w-full border rounded-lg px-2 py-2 font-mono text-xs"></label>
+      <label class="block">Token<input id="cfgToken" class="w-full border rounded-lg px-2 py-2 font-mono text-xs"></label>
+      <label class="flex items-center gap-2"><input id="cfgProxy" type="checkbox" class="w-4 h-4"> Dùng proxy Cloudflare <span class="font-mono text-xs">/api/lookup</span> (khuyên bật khi đã deploy — tránh lỗi CORS của Google)</label>
+      <button id="btnSaveCfg" class="bg-slate-900 text-white font-bold px-4 py-2 rounded-lg">Lưu cài đặt</button>
+      <p class="text-xs text-slate-500">Lưu ý: token để trong web tĩnh thì ai mở web cũng xem được mã nguồn. Chỉ nên dùng nội bộ / đặt Cloudflare Access bảo vệ trang nếu đưa ra ngoài.</p>
+    </div>
+  </details>
+</main>
+
+<script>
+/* ============ CONFIG ============ */
+const DEFAULTS = {
+  apiUrl: "https://script.google.com/macros/s/AKfycby2nsD_Ocs7HJeQ2ZON4RnbAua4yLRgXleTyEfPEG_UXsYFyqJAhNSlzJv_nuosf3P6/exec",
+  token: "congquyen123",
+  useProxy: true
+};
+const cfg = { ...DEFAULTS, ...JSON.parse(localStorage.getItem("pack_cfg") || "{}") };
+const $ = id => document.getElementById(id);
+$("cfgUrl").value = cfg.apiUrl; $("cfgToken").value = cfg.token; $("cfgProxy").checked = !!cfg.useProxy;
+$("btnSaveCfg").onclick = () => {
+  cfg.apiUrl = $("cfgUrl").value.trim(); cfg.token = $("cfgToken").value.trim(); cfg.useProxy = $("cfgProxy").checked;
+  localStorage.setItem("pack_cfg", JSON.stringify(cfg)); alert("Đã lưu cài đặt");
+};
+
+/* ============ STATE (local, theo máy đóng gói) ============ */
+const todayKey = () => new Date().toISOString().slice(0,10);
+let packed = JSON.parse(localStorage.getItem("pack_packed") || "{}");   // tracking -> {parcel, at, order_code}
+let history = JSON.parse(localStorage.getItem("pack_history") || "[]"); // {tracking, at, found, packed, order_code}
+let current = null; // {tracking, data}
+const saveState = () => { localStorage.setItem("pack_packed", JSON.stringify(packed)); localStorage.setItem("pack_history", JSON.stringify(history)); };
+
+/* ============ SOUND / VIBRATE ============ */
+let AC; const beep = (f=880, d=120, type="sine") => { try{ AC=AC||new (window.AudioContext||window.webkitAudioContext)(); const o=AC.createOscillator(), g=AC.createGain(); o.type=type; o.frequency.value=f; o.connect(g); g.connect(AC.destination); o.start(); g.gain.setValueAtTime(.25,AC.currentTime); g.gain.exponentialRampToValueAtTime(.001,AC.currentTime+d/1000); o.stop(AC.currentTime+d/1000);}catch(e){} };
+const okSound = () => { beep(880,110); setTimeout(()=>beep(1320,140),110); navigator.vibrate && navigator.vibrate(60); };
+const errSound = () => { beep(220,260,"square"); navigator.vibrate && navigator.vibrate([120,60,120]); };
+
+/* ============ API ============ */
+async function lookup(tracking) {
+  const payload = { action:"lookup_by_tracking", version:"v1", token: cfg.token, tracking_number: tracking };
+  // 1) Proxy Cloudflare (functions/api/lookup.js) — không bị CORS, token giấu ở server nếu cấu hình env
+  if (cfg.useProxy && location.protocol.startsWith("http")) {
+    try {
+      const r = await fetch("/api/lookup", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(payload) });
+      if (r.ok) return await r.json();
+    } catch(e) { /* fallback direct */ }
+  }
+  // 2) Gọi thẳng Apps Script: Content-Type text/plain = "simple request", tránh preflight CORS.
+  //    ĐÃ TEST THẬT 01/12/2026: trả 200 + đúng JSON của mã mẫu.
+  const r = await fetch(cfg.apiUrl, { method:"POST", headers:{ "Content-Type":"text/plain;charset=utf-8" }, body: JSON.stringify(payload) });
+  return await r.json();
+}
+
+/* ============ RENDER ============ */
+function showAlert(html, cls){ const a=$("alertBox"); a.className = "rounded-2xl p-4 font-bold text-center pop " + cls; a.innerHTML = html; a.classList.remove("hidden"); }
+function hideAlert(){ $("alertBox").classList.add("hidden"); }
+
+function render(data, tracking){
+  const box = $("result"); box.innerHTML = ""; hideAlert();
+  if (!data.success || !data.found || !data.orders?.length) {
+    showAlert("❌ KHÔNG TÌM THẤY ĐƠN<br><span class='font-mono text-sm'>" + tracking + "</span><br><span class='text-sm font-normal'>Mã chưa có trên Sheet, hoặc đơn chưa được sync lên.</span>", "bg-red-100 text-red-800 border-2 border-red-400");
+    errSound(); box.classList.add("hidden"); $("actionBox").classList.add("hidden"); return;
+  }
+  okSound();
+  const p = packed[tracking];
+  data.orders.forEach(order => {
+    const cancelled = /hủy|huỷ|cancel/i.test(order.order_status || "") || /hủy|cancel/i.test(order.system_status || "");
+    if (cancelled) showAlert("🛑 ĐƠN ĐÃ HỦY — KHÔNG ĐÓNG GÓI!" + (p ? `<br>⚠️ ĐÃ ĐÓNG Ở KIỆN SỐ ${p.parcel} lúc ${new Date(p.at).toLocaleTimeString("vi-VN")} — tìm kiện số ${p.parcel} để lấy ra.` : "<br>Đơn này chưa đóng — bỏ phiếu ra, không lấy hàng."), "bg-red-600 text-white text-lg blink");
+    else if (p) showAlert(`⚠️ ĐƠN NÀY ĐÃ ĐÓNG GÓI RỒI — KIỆN SỐ ${p.parcel}<br><span class='text-sm font-normal'>Đóng lúc ${new Date(p.at).toLocaleString("vi-VN")}. Đừng đóng trùng!</span>`, "bg-amber-400 text-amber-950 text-lg");
+
+    const totalQty = order.products.reduce((s,x)=>s+(+x.quantity||0),0);
+    const card = document.createElement("div");
+    card.className = "bg-white rounded-2xl shadow overflow-hidden pop";
+    card.innerHTML = `
+      <div class="p-4 border-b bg-slate-50">
+        <div class="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          <span>Mã đơn: <b class="font-mono">${order.order_code||""}</b></span>
+          <span>Trạng thái: <b>${order.order_status||""}</b></span>
+          <span>Tổng tiền: <b>${order.total_price_text||""}</b> (${order.payment_method||""})</span>
+          <span>${order.shipping_service||""} • ${order.status_description||""}</span>
+          ${order.order_url ? `<a class="text-blue-600 underline" target="_blank" rel="noopener" href="${order.order_url}">Mở trên Shopee ↗</a>` : ""}
+        </div>
+        <div class="mt-2 text-lg">Tổng cần lấy: <b class="text-[#ee4d2d]">${totalQty} món</b> • ${order.products.length} loại sản phẩm</div>
+      </div>
+      ${order.products.map(pr => `
+        <div class="flex gap-3 p-4 border-b last:border-0 items-center">
+          <img src="${pr.product_image_url||""}" alt="" class="w-28 h-28 sm:w-36 sm:h-36 object-cover rounded-xl border bg-slate-100 shrink-0" onerror="this.style.visibility='hidden'">
+          <div class="flex-1 min-w-0">
+            <div class="font-bold text-base sm:text-lg leading-snug">${pr.product_name||""}</div>
+            <div class="mt-1 text-slate-600">Phân loại: <b class="text-slate-900">${pr.sku_or_variation||"—"}</b></div>
+            <div class="text-slate-500 text-sm">SKU: <span class="font-mono">${pr.product_sku||""}</span></div>
+          </div>
+          <div class="text-center shrink-0 px-1">
+            <div class="text-xs font-bold text-slate-500">SỐ LƯỢNG</div>
+            <div class="qty text-[#ee4d2d]">×${pr.quantity}</div>
+          </div>
+        </div>`).join("")}`;
+    box.appendChild(card);
+  });
+  box.classList.remove("hidden"); $("actionBox").classList.remove("hidden");
+  $("btnPacked").textContent = p ? `✅ ĐÃ ĐÓNG RỒI — KIỆN SỐ ${p.parcel} (bấm để huỷ đánh dấu)` : "✅ ĐÃ ĐÓNG GÓI XONG";
+  window.scrollTo({ top: box.offsetTop - 70, behavior:"smooth" });
+}
+
+function renderHistory(){
+  const todays = history.filter(h => h.at.slice(0,10) === todayKey());
+  $("statScanned").textContent = todays.length;
+  $("statPacked").textContent = Object.values(packed).filter(p => p.at.slice(0,10) === todayKey()).length;
+  $("historyEmpty").style.display = todays.length ? "none" : "";
+  $("history").innerHTML = todays.slice(0,50).map(h => `
+    <button class="w-full text-left py-2 flex justify-between gap-2" onclick="relookup('${h.tracking}')">
+      <span class="font-mono font-bold">${h.tracking}</span>
+      <span>${h.found ? "✔️ thấy đơn" : "❌ không thấy"} ${h.parcel ? "• 📦 kiện " + h.parcel : ""} • ${new Date(h.at).toLocaleTimeString("vi-VN")}</span>
+    </button>`).join("");
+}
+window.relookup = t => { $("trackingInput").value = t; doLookup(); };
+
+/* ============ FLOW ============ */
+async function doLookup(){
+  const tracking = $("trackingInput").value.trim().toUpperCase().replace(/\s+/g,"");
+  if (!tracking) return;
+  $("trackingInput").value = tracking;
+  $("statusLine").textContent = "⏳ Đang tra cứu " + tracking + " …";
+  $("btnLookup").disabled = true;
+  try {
+    const data = await lookup(tracking);
+    current = { tracking, data };
+    render(data, tracking);
+    history.unshift({ tracking, at:new Date().toISOString(), found: !!(data.found && data.orders?.length), parcel: packed[tracking]?.parcel || null });
+    history = history.slice(0,300); saveState(); renderHistory();
+    $("statusLine").textContent = data.found ? "✔️ Xong lúc " + new Date().toLocaleTimeString("vi-VN") : "";
+  } catch(e) {
+    showAlert("⚠️ LỖI KẾT NỐI API<br><span class='text-sm font-normal'>Kiểm tra mạng / Apps Script URL / token, rồi quét lại. (" + e.message + ")</span>", "bg-red-100 text-red-800 border-2 border-red-400");
+    errSound();
+  } finally { $("btnLookup").disabled = false; }
+}
+$("btnLookup").onclick = doLookup;
+$("trackingInput").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); doLookup(); } });
+// Súng quét barcode USB/Bluetooth hoạt động như bàn phím + Enter -> input luôn focus là quét được ngay
+document.addEventListener("click", e => { if (!/INPUT|BUTTON|A|SUMMARY/.test(e.target.tagName)) $("trackingInput").focus(); });
+
+$("btnPacked").onclick = () => {
+  if (!current) return;
+  const t = current.tracking;
+  if (packed[t]) { // huỷ đánh dấu
+    if (!confirm("Huỷ đánh dấu đã đóng gói cho đơn " + t + " (kiện " + packed[t].parcel + ")?")) return;
+    delete packed[t];
+  } else {
+    const used = Object.values(packed).filter(p => p.at.slice(0,10) === todayKey()).map(p => p.parcel);
+    const parcel = used.length ? Math.max(...used) + 1 : 1;
+    packed[t] = { parcel, at: new Date().toISOString(), order_code: current.data.orders?.[0]?.order_code || "" };
+    showAlert(`📦 KIỆN SỐ <span class="text-4xl align-middle">${parcel}</span><br><span class="text-sm font-normal">Ghi ngay số ${parcel} lên phiếu / kiện hàng này.</span>`, "bg-green-600 text-white text-lg");
+    okSound();
+  }
+  saveState(); renderHistory(); if (current.data) render(current.data, t);
+};
+$("btnNext").onclick = () => { current = null; $("result").classList.add("hidden"); $("actionBox").classList.add("hidden"); hideAlert(); $("trackingInput").value=""; $("trackingInput").focus(); window.scrollTo({top:0,behavior:"smooth"}); };
+$("btnClearHistory").onclick = () => { if (confirm("Xoá lịch sử + danh sách đã đóng gói trên máy này?")) { history=[]; packed={}; saveState(); renderHistory(); } };
+
+/* ============ CAMERA SCANNER (QR + Barcode) ============ */
+let scanner = null, scanning = false;
+$("btnScan").onclick = async () => {
+  $("readerWrap").classList.remove("hidden"); $("btnScan").classList.add("hidden"); $("btnStopScan").classList.remove("hidden");
+  if (!scanner) scanner = new Html5Qrcode("reader");
+  scanning = true;
+  try {
+    await scanner.start(
+      { facingMode: "environment" },
+      { fps: 10, qrbox: { width: 280, height: 180 },
+        formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE, Html5QrcodeSupportedFormats.CODE_128, Html5QrcodeSupportedFormats.CODE_39, Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.EAN_8, Html5QrcodeSupportedFormats.ITF, Html5QrcodeSupportedFormats.CODABAR] },
+      async (decoded) => {
+        const code = decoded.trim().toUpperCase();
+        if (!code || $("trackingInput").value === code && current?.tracking === code) return;
+        await stopScan();
+        $("trackingInput").value = code; beep(1200,90);
+        doLookup();
+      },
+      () => {}
+    );
+  } catch(e) {
+    showAlert("⚠️ Không mở được camera: " + e + "<br><span class='text-sm font-normal'>Cần cấp quyền camera và mở web qua HTTPS (Cloudflare Pages có sẵn HTTPS).</span>", "bg-red-100 text-red-800 border-2 border-red-400");
+    await stopScan();
+  }
+};
+async function stopScan(){ if (scanner && scanning) { try{ await scanner.stop(); }catch(e){} } scanning=false; $("readerWrap").classList.add("hidden"); $("btnScan").classList.remove("hidden"); $("btnStopScan").classList.add("hidden"); }
+$("btnStopScan").onclick = stopScan;
+
+renderHistory();
+</script>
+</body>
+</html>
