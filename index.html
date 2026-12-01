@@ -15,6 +15,8 @@
   .pop{animation:pop .18s ease-out}
   @keyframes blink{0%,100%{opacity:1}50%{opacity:.35}}
   .blink{animation:blink 1s infinite}
+  @keyframes cancelEdgePulse{0%,100%{opacity:1}50%{opacity:.28}}
+  .cancel-edge-flash{animation:cancelEdgePulse .75s ease-in-out infinite}
 </style>
 </head>
 <body class="bg-slate-100 min-h-screen pb-24">
@@ -112,10 +114,81 @@ let history = JSON.parse(localStorage.getItem("pack_history") || "[]"); // {trac
 let current = null; // {tracking, data}
 const saveState = () => { localStorage.setItem("pack_packed", JSON.stringify(packed)); localStorage.setItem("pack_history", JSON.stringify(history)); };
 
-/* ============ SOUND / VIBRATE ============ */
-let AC; const beep = (f=880, d=120, type="sine") => { try{ AC=AC||new (window.AudioContext||window.webkitAudioContext)(); const o=AC.createOscillator(), g=AC.createGain(); o.type=type; o.frequency.value=f; o.connect(g); g.connect(AC.destination); o.start(); g.gain.setValueAtTime(.25,AC.currentTime); g.gain.exponentialRampToValueAtTime(.001,AC.currentTime+d/1000); o.stop(AC.currentTime+d/1000);}catch(e){} };
+/* ============ SOUND / VIBRATE / SCREEN ALERT ============ */
+let AC, cancelAudioTimers = [];
+const unlockAudio = () => {
+  try {
+    AC = AC || new (window.AudioContext || window.webkitAudioContext)();
+    if (AC.state === "suspended") AC.resume();
+  } catch(e) {}
+};
+const beep = (f=880, d=120, type="sine", vol=.25) => {
+  try {
+    unlockAudio();
+    const o = AC.createOscillator(), g = AC.createGain();
+    o.type = type; o.frequency.value = f; o.connect(g); g.connect(AC.destination);
+    o.start();
+    g.gain.setValueAtTime(vol, AC.currentTime);
+    g.gain.exponentialRampToValueAtTime(.001, AC.currentTime + d/1000);
+    o.stop(AC.currentTime + d/1000);
+  } catch(e) {}
+};
 const okSound = () => { beep(880,110); setTimeout(()=>beep(1320,140),110); navigator.vibrate && navigator.vibrate(60); };
 const errSound = () => { beep(220,260,"square"); navigator.vibrate && navigator.vibrate([120,60,120]); };
+
+function stopCancelAlert() {
+  cancelAudioTimers.forEach(t => clearTimeout(t));
+  cancelAudioTimers = [];
+  try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch(e) {}
+  setCancelScreenBorder(false);
+}
+
+function cancelSound(parcel) {
+  stopCancelAlert();
+  // Chuỗi còi báo động khẩn cấp (cao - thấp lặp lại)
+  const pattern = [
+    [980, 170, 0], [640, 170, 180],
+    [980, 170, 380], [640, 170, 560],
+    [980, 220, 760], [640, 280, 990]
+  ];
+  pattern.forEach(([freq, dur, delay]) => {
+    cancelAudioTimers.push(setTimeout(() => beep(freq, dur, "sawtooth", .38), delay));
+  });
+  navigator.vibrate && navigator.vibrate([250, 100, 250, 100, 400]);
+
+  // Đọc giọng Việt nếu thiết bị có sẵn voice tiếng Việt
+  try {
+    if ("speechSynthesis" in window) {
+      const voices = window.speechSynthesis.getVoices();
+      const viVoice = voices.find(v => /^vi\b/i.test(v.lang));
+      if (viVoice) {
+        const msg = parcel
+          ? `Cảnh báo, đơn hàng đã hủy, đã đóng ở kiện số ${parcel}`
+          : "Cảnh báo, đơn hàng đã hủy, không đóng gói";
+        const u = new SpeechSynthesisUtterance(msg);
+        u.voice = viVoice; u.lang = viVoice.lang; u.rate = 1.05; u.volume = 1;
+        cancelAudioTimers.push(setTimeout(() => window.speechSynthesis.speak(u), 1300));
+      }
+    }
+  } catch(e) {}
+}
+
+function setCancelScreenBorder(active) {
+  let el = document.getElementById("cancelScreenBorder");
+  if (active) {
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "cancelScreenBorder";
+      el.setAttribute("aria-hidden", "true");
+      el.className = "fixed inset-0 pointer-events-none z-50 cancel-edge-flash";
+      el.style.boxShadow = "inset 0 0 0 8px #ef4444, inset 0 0 46px 14px rgba(220, 38, 38, 0.85)";
+      document.body.appendChild(el);
+    }
+    el.classList.remove("hidden");
+  } else if (el) {
+    el.classList.add("hidden");
+  }
+}
 
 /* ============ API ============ */
 async function lookup(tracking) {
@@ -134,43 +207,101 @@ async function lookup(tracking) {
 }
 
 /* ============ RENDER ============ */
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+}
+
+function getSystemStatusMeta(rawStatus) {
+  const val = String(rawStatus || "").trim();
+  if (!val) {
+    return {
+      kind: "empty",
+      label: "Chưa đóng gói (để trống)",
+      icon: "⏳",
+      badgeCls: "bg-slate-200 text-slate-700 border-slate-300",
+      bannerCls: "bg-slate-100 text-slate-700 border-slate-200",
+      cardBorder: ""
+    };
+  }
+  if (/hủy|huỷ|cancel/i.test(val)) {
+    return {
+      kind: "cancelled",
+      label: val,
+      icon: "🛑",
+      badgeCls: "bg-red-100 text-red-800 border-red-300",
+      bannerCls: "bg-red-50 text-red-900 border-red-200",
+      cardBorder: "ring-2 ring-red-500"
+    };
+  }
+  if (/đã\s*đóng\s*gói|packed/i.test(val)) {
+    return {
+      kind: "packed",
+      label: val,
+      icon: "✅",
+      badgeCls: "bg-emerald-100 text-emerald-800 border-emerald-300",
+      bannerCls: "bg-emerald-50 text-emerald-900 border-emerald-200",
+      cardBorder: "ring-2 ring-emerald-500"
+    };
+  }
+  return {
+    kind: "other",
+    label: val,
+    icon: "ℹ️",
+    badgeCls: "bg-blue-100 text-blue-800 border-blue-300",
+    bannerCls: "bg-blue-50 text-blue-900 border-blue-200",
+    cardBorder: ""
+  };
+}
+
 function showAlert(html, cls){ const a=$("alertBox"); a.className = "rounded-2xl p-4 font-bold text-center pop " + cls; a.innerHTML = html; a.classList.remove("hidden"); }
 function hideAlert(){ $("alertBox").classList.add("hidden"); }
 
 function render(data, tracking){
-  const box = $("result"); box.innerHTML = ""; hideAlert();
+  const box = $("result"); box.innerHTML = ""; hideAlert(); stopCancelAlert();
   if (!data.success || !data.found || !data.orders?.length) {
-    showAlert("❌ KHÔNG TÌM THẤY ĐƠN<br><span class='font-mono text-sm'>" + tracking + "</span><br><span class='text-sm font-normal'>Mã chưa có trên Sheet, hoặc đơn chưa được sync lên.</span>", "bg-red-100 text-red-800 border-2 border-red-400");
+    showAlert("❌ KHÔNG TÌM THẤY ĐƠN<br><span class='font-mono text-sm'>" + esc(tracking) + "</span><br><span class='text-sm font-normal'>Mã chưa có trên Sheet, hoặc đơn chưa được sync lên.</span>", "bg-red-100 text-red-800 border-2 border-red-400");
     errSound(); box.classList.add("hidden"); $("actionBox").classList.add("hidden"); return;
   }
-  okSound();
   const p = packed[tracking];
+  let anyCancelled = false;
   data.orders.forEach(order => {
-    const cancelled = /hủy|huỷ|cancel/i.test(order.order_status || "") || /hủy|cancel/i.test(order.system_status || "");
-    if (cancelled) showAlert("🛑 ĐƠN ĐÃ HỦY — KHÔNG ĐÓNG GÓI!" + (p ? `<br>⚠️ ĐÃ ĐÓNG Ở KIỆN SỐ ${p.parcel} lúc ${new Date(p.at).toLocaleTimeString("vi-VN")} — tìm kiện số ${p.parcel} để lấy ra.` : "<br>Đơn này chưa đóng — bỏ phiếu ra, không lấy hàng."), "bg-red-600 text-white text-lg blink");
+    const sysMeta = getSystemStatusMeta(order.system_status);
+    const cancelled = /hủy|huỷ|cancel/i.test(order.order_status || "") || sysMeta.kind === "cancelled";
+    if (cancelled) {
+      anyCancelled = true;
+      showAlert("🛑 ĐƠN ĐÃ HỦY — KHÔNG ĐÓNG GÓI!" + (p ? `<br>⚠️ ĐÃ ĐÓNG Ở KIỆN SỐ ${p.parcel} lúc ${new Date(p.at).toLocaleTimeString("vi-VN")} — tìm kiện số ${p.parcel} để lấy ra.` : "<br>Đơn này chưa đóng — bỏ phiếu ra, không lấy hàng."), "bg-red-600 text-white text-lg blink");
+    }
     else if (p) showAlert(`⚠️ ĐƠN NÀY ĐÃ ĐÓNG GÓI RỒI — KIỆN SỐ ${p.parcel}<br><span class='text-sm font-normal'>Đóng lúc ${new Date(p.at).toLocaleString("vi-VN")}. Đừng đóng trùng!</span>`, "bg-amber-400 text-amber-950 text-lg");
+    else if (sysMeta.kind === "packed") showAlert(`⚠️ ĐƠN ĐÃ ĐÓNG GÓI TRÊN HỆ THỐNG (${esc(sysMeta.label)})<br><span class='text-sm font-normal'>Hệ thống ghi nhận đơn này đã đóng gói. Kiểm tra kỹ để tránh đóng trùng!</span>`, "bg-amber-400 text-amber-950 text-lg");
 
     const totalQty = order.products.reduce((s,x)=>s+(+x.quantity||0),0);
     const card = document.createElement("div");
-    card.className = "bg-white rounded-2xl shadow overflow-hidden pop";
+    card.className = "bg-white rounded-2xl shadow overflow-hidden pop " + sysMeta.cardBorder;
     card.innerHTML = `
+      <div class="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 ${sysMeta.bannerCls}">
+        <span class="text-xs font-bold uppercase tracking-wide opacity-80">Trạng thái hệ thống</span>
+        <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-sm font-extrabold border ${sysMeta.badgeCls}">
+          <span>${sysMeta.icon}</span>
+          <span>${esc(sysMeta.label)}</span>
+        </span>
+      </div>
       <div class="p-4 border-b bg-slate-50">
         <div class="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-          <span>Mã đơn: <b class="font-mono">${order.order_code||""}</b></span>
-          <span>Trạng thái: <b>${order.order_status||""}</b></span>
-          <span>Tổng tiền: <b>${order.total_price_text||""}</b> (${order.payment_method||""})</span>
-          <span>${order.shipping_service||""} • ${order.status_description||""}</span>
-          ${order.order_url ? `<a class="text-blue-600 underline" target="_blank" rel="noopener" href="${order.order_url}">Mở trên Shopee ↗</a>` : ""}
+          <span>Mã đơn: <b class="font-mono">${esc(order.order_code||"")}</b></span>
+          <span>Trạng thái đơn: <b>${esc(order.order_status||"")}</b></span>
+          <span>Tổng tiền: <b>${esc(order.total_price_text||"")}</b> (${esc(order.payment_method||"")})</span>
+          <span>${esc(order.shipping_service||"")} • ${esc(order.status_description||"")}</span>
+          ${order.order_url ? `<a class="text-blue-600 underline" target="_blank" rel="noopener" href="${esc(order.order_url)}">Mở trên Shopee ↗</a>` : ""}
         </div>
         <div class="mt-2 text-lg">Tổng cần lấy: <b class="text-[#ee4d2d]">${totalQty} món</b> • ${order.products.length} loại sản phẩm</div>
       </div>
       ${order.products.map(pr => `
         <div class="flex gap-3 p-4 border-b last:border-0 items-center">
-          <img src="${pr.product_image_url||""}" alt="" class="w-28 h-28 sm:w-36 sm:h-36 object-cover rounded-xl border bg-slate-100 shrink-0" onerror="this.style.visibility='hidden'">
+          <img src="${esc(pr.product_image_url||"")}" alt="" class="w-28 h-28 sm:w-36 sm:h-36 object-cover rounded-xl border bg-slate-100 shrink-0" onerror="this.style.visibility='hidden'">
           <div class="flex-1 min-w-0">
-            <div class="font-bold text-base sm:text-lg leading-snug">${pr.product_name||""}</div>
-            <div class="mt-1 text-slate-600">Phân loại: <b class="text-slate-900">${pr.sku_or_variation||"—"}</b></div>
-            <div class="text-slate-500 text-sm">SKU: <span class="font-mono">${pr.product_sku||""}</span></div>
+            <div class="font-bold text-base sm:text-lg leading-snug">${esc(pr.product_name||"")}</div>
+            <div class="mt-1 text-slate-600">Phân loại: <b class="text-slate-900">${esc(pr.sku_or_variation||"—")}</b></div>
+            <div class="text-slate-500 text-sm">SKU: <span class="font-mono">${esc(pr.product_sku||"")}</span></div>
           </div>
           <div class="text-center shrink-0 px-1">
             <div class="text-xs font-bold text-slate-500">SỐ LƯỢNG</div>
@@ -179,6 +310,12 @@ function render(data, tracking){
         </div>`).join("")}`;
     box.appendChild(card);
   });
+  if (anyCancelled) {
+    cancelSound(p?.parcel);
+    setCancelScreenBorder(true);
+  } else {
+    okSound();
+  }
   box.classList.remove("hidden"); $("actionBox").classList.remove("hidden");
   $("btnPacked").textContent = p ? `✅ ĐÃ ĐÓNG RỒI — KIỆN SỐ ${p.parcel} (bấm để huỷ đánh dấu)` : "✅ ĐÃ ĐÓNG GÓI XONG";
   window.scrollTo({ top: box.offsetTop - 70, behavior:"smooth" });
@@ -189,18 +326,27 @@ function renderHistory(){
   $("statScanned").textContent = todays.length;
   $("statPacked").textContent = Object.values(packed).filter(p => p.at.slice(0,10) === todayKey()).length;
   $("historyEmpty").style.display = todays.length ? "none" : "";
-  $("history").innerHTML = todays.slice(0,50).map(h => `
-    <button class="w-full text-left py-2 flex justify-between gap-2" onclick="relookup('${h.tracking}')">
-      <span class="font-mono font-bold">${h.tracking}</span>
-      <span>${h.found ? "✔️ thấy đơn" : "❌ không thấy"} ${h.parcel ? "• 📦 kiện " + h.parcel : ""} • ${new Date(h.at).toLocaleTimeString("vi-VN")}</span>
-    </button>`).join("");
+  $("history").innerHTML = todays.slice(0,50).map(h => {
+    let sysBadge = "";
+    if (h.found && h.system_status !== undefined) {
+      const m = getSystemStatusMeta(h.system_status);
+      const shortText = m.kind === "empty" ? "để trống" : esc(m.label);
+      sysBadge = `<span class="inline-block px-2 py-0.5 rounded-full text-xs font-bold border ${m.badgeCls}">${m.icon} ${shortText}</span>`;
+    }
+    return `
+    <button class="w-full text-left py-2 flex items-center justify-between gap-2" onclick="relookup('${esc(h.tracking)}')">
+      <span class="font-mono font-bold">${esc(h.tracking)}</span>
+      <span class="flex items-center flex-wrap justify-end gap-1.5 text-xs sm:text-sm">${sysBadge}<span>${h.found ? "✔️ thấy đơn" : "❌ không thấy"} ${h.parcel ? "• 📦 kiện " + h.parcel : ""} • ${new Date(h.at).toLocaleTimeString("vi-VN")}</span></span>
+    </button>`;
+  }).join("");
 }
-window.relookup = t => { $("trackingInput").value = t; doLookup(); };
+window.relookup = t => { unlockAudio(); $("trackingInput").value = t; doLookup(); };
 
 /* ============ FLOW ============ */
 async function doLookup(){
   const tracking = $("trackingInput").value.trim().toUpperCase().replace(/\s+/g,"");
   if (!tracking) return;
+  stopCancelAlert();
   $("trackingInput").value = tracking;
   $("statusLine").textContent = "⏳ Đang tra cứu " + tracking + " …";
   $("btnLookup").disabled = true;
@@ -208,7 +354,14 @@ async function doLookup(){
     const data = await lookup(tracking);
     current = { tracking, data };
     render(data, tracking);
-    history.unshift({ tracking, at:new Date().toISOString(), found: !!(data.found && data.orders?.length), parcel: packed[tracking]?.parcel || null });
+    const firstOrder = data.orders?.[0];
+    history.unshift({
+      tracking,
+      at: new Date().toISOString(),
+      found: !!(data.found && data.orders?.length),
+      parcel: packed[tracking]?.parcel || null,
+      system_status: firstOrder ? String(firstOrder.system_status || "").trim() : undefined
+    });
     history = history.slice(0,300); saveState(); renderHistory();
     $("statusLine").textContent = data.found ? "✔️ Xong lúc " + new Date().toLocaleTimeString("vi-VN") : "";
   } catch(e) {
@@ -216,8 +369,8 @@ async function doLookup(){
     errSound();
   } finally { $("btnLookup").disabled = false; }
 }
-$("btnLookup").onclick = doLookup;
-$("trackingInput").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); doLookup(); } });
+$("btnLookup").onclick = () => { unlockAudio(); doLookup(); };
+$("trackingInput").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); unlockAudio(); doLookup(); } });
 // Súng quét barcode USB/Bluetooth hoạt động như bàn phím + Enter -> input luôn focus là quét được ngay
 document.addEventListener("click", e => { if (!/INPUT|BUTTON|A|SUMMARY/.test(e.target.tagName)) $("trackingInput").focus(); });
 
@@ -236,12 +389,13 @@ $("btnPacked").onclick = () => {
   }
   saveState(); renderHistory(); if (current.data) render(current.data, t);
 };
-$("btnNext").onclick = () => { current = null; $("result").classList.add("hidden"); $("actionBox").classList.add("hidden"); hideAlert(); $("trackingInput").value=""; $("trackingInput").focus(); window.scrollTo({top:0,behavior:"smooth"}); };
+$("btnNext").onclick = () => { current = null; stopCancelAlert(); $("result").classList.add("hidden"); $("actionBox").classList.add("hidden"); hideAlert(); $("trackingInput").value=""; $("trackingInput").focus(); window.scrollTo({top:0,behavior:"smooth"}); };
 $("btnClearHistory").onclick = () => { if (confirm("Xoá lịch sử + danh sách đã đóng gói trên máy này?")) { history=[]; packed={}; saveState(); renderHistory(); } };
 
 /* ============ CAMERA SCANNER (QR + Barcode) ============ */
 let scanner = null, scanning = false;
 $("btnScan").onclick = async () => {
+  unlockAudio();
   $("readerWrap").classList.remove("hidden"); $("btnScan").classList.add("hidden"); $("btnStopScan").classList.remove("hidden");
   if (!scanner) scanner = new Html5Qrcode("reader");
   scanning = true;
