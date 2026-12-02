@@ -24,9 +24,27 @@
   .blink{animation:blink 1s infinite}
   @keyframes cancelEdgePulse{0%,100%{opacity:1}50%{opacity:.28}}
   .cancel-edge-flash{animation:cancelEdgePulse .75s ease-in-out infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .spinner{width:52px;height:52px;border-radius:9999px;border:5px solid rgba(255,255,255,.35);border-top-color:#fff;animation:spin .8s linear infinite}
+  @keyframes splashPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.07)}}
+  .splash-logo{animation:splashPulse 1.6s ease-in-out infinite}
+  #splash{transition:opacity .35s ease}
 </style>
 </head>
 <body class="bg-slate-100 min-h-screen pb-24">
+
+<!-- SPLASH: tải đơn về máy xong mới vào giao diện chính -->
+<div id="splash" class="fixed inset-0 z-[100] bg-[#ee4d2d] text-white flex flex-col items-center justify-center gap-4 px-6 text-center">
+  <div class="splash-logo text-6xl">📦</div>
+  <div>
+    <div class="font-black text-2xl leading-tight">Đóng Gói Shopee</div>
+    <div class="text-white/85 text-sm mt-1">Quét mã vận đơn → hiện đúng món cần lấy</div>
+  </div>
+  <div class="spinner"></div>
+  <div id="splashStatus" class="font-bold text-base">Đang tải đơn về máy…</div>
+  <div class="text-white/75 text-xs max-w-xs">Đang đồng bộ dữ liệu đơn hàng để quét là hiện ngay, không phải chờ server từng đơn.</div>
+  <button id="btnSkipSplash" type="button" class="hidden mt-1 bg-white/15 hover:bg-white/25 border border-white/40 text-white text-sm font-bold px-4 py-2 rounded-xl active:scale-95 transition">Vào app ngay (đồng bộ tiếp ở nền)</button>
+</div>
 
 <!-- HEADER -->
 <header class="bg-[#ee4d2d] text-white sticky top-0 z-40 shadow">
@@ -37,6 +55,10 @@
     </div>
     <div class="flex items-center gap-3 shrink-0">
       <button id="btnInstall" type="button" class="hidden bg-white/15 hover:bg-white/25 border border-white/30 text-white text-xs font-bold px-2.5 py-1.5 rounded-xl active:scale-95 transition">📲 Ghim app</button>
+      <div class="text-right text-xs">
+        <div>🕐 Chờ lấy hàng</div>
+        <div id="statAwaiting" class="text-2xl font-black leading-none">–</div>
+      </div>
       <div class="text-right text-xs">
         <div>Đã đóng hôm nay</div>
         <div id="statPacked" class="text-2xl font-black leading-none">0</div>
@@ -331,11 +353,23 @@ function cacheOrdersFromLookup(tracking, data) {
 }
 function renderSyncStatus(note) {
   const el = $("syncStatus");
+  if (el) {
+    const base = lastSyncAt
+      ? `Đã đồng bộ lúc ${new Date(lastSyncAt).toLocaleTimeString("vi-VN")} • ${orderCache.size} đơn trên máy`
+      : "Chưa đồng bộ — đang tra cứu trực tiếp trên server";
+    el.textContent = note ? note : base;
+  }
+  renderAwaitingPickup();
+}
+
+/* Số đơn "Chờ lấy hàng" — đếm từ dữ liệu đã đồng bộ trên máy, hiện ở header */
+function renderAwaitingPickup() {
+  const el = $("statAwaiting");
   if (!el) return;
-  const base = lastSyncAt
-    ? `Đã đồng bộ lúc ${new Date(lastSyncAt).toLocaleTimeString("vi-VN")} • ${orderCache.size} đơn trên máy`
-    : "Chưa đồng bộ — đang tra cứu trực tiếp trên server";
-  el.textContent = note ? note : base;
+  if (!orderCache.size) { el.textContent = "–"; return; }
+  let n = 0;
+  orderCache.forEach(o => { if (/chờ lấy hàng/i.test(o.order_status || "")) n++; });
+  el.textContent = n;
 }
 async function syncOrders(manual) {
   if (syncInFlight || (syncUnsupported && !manual)) return;
@@ -397,6 +431,14 @@ async function revalidateInBackground(tracking) {
 /* ============ RENDER ============ */
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+}
+
+/* Giá nhập: API trả cost_price_text (chuỗi sẵn) hoặc cost_price (số) thì hiện,
+   không có dữ liệu giá nhập thì ẩn hẳn dòng này (không bịa số). */
+function costText(pr) {
+  if (pr.cost_price_text) return String(pr.cost_price_text);
+  if (pr.cost_price != null && pr.cost_price !== "" && isFinite(+pr.cost_price)) return (+pr.cost_price).toLocaleString("vi-VN") + "đ";
+  return "";
 }
 
 function getSystemStatusMeta(rawStatus) {
@@ -489,33 +531,33 @@ function render(data, tracking){
     card.className = "bg-white rounded-2xl shadow overflow-hidden pop " + sysMeta.cardBorder;
     card.innerHTML = `
       ${order.products.map(pr => `
-        <div class="border-b last:border-b-0">
-          <div class="w-full bg-white p-2.5 sm:p-3 border-b border-slate-100 flex items-center justify-center">
-            ${pr.product_image_url
-              ? `<img src="${esc(pr.product_image_url)}" alt="${esc(pr.product_name||"Ảnh sản phẩm")}" class="w-full max-h-80 sm:max-h-96 aspect-square object-contain rounded-xl bg-slate-50" onerror="this.style.display='none';this.nextElementSibling.classList.remove('hidden')">
-                 <div class="hidden w-full h-48 rounded-xl bg-slate-100 flex items-center justify-center text-slate-400 text-sm">Không tải được ảnh</div>`
-              : `<div class="w-full h-48 rounded-xl bg-slate-100 flex items-center justify-center text-slate-400 text-sm">Không có ảnh</div>`
-            }
-          </div>
-          <div class="p-3.5 sm:p-4 space-y-2.5">
-            <div class="font-extrabold text-xl sm:text-2xl text-slate-900 leading-snug">${esc(pr.product_name||"—")}</div>
-            <div class="flex items-stretch gap-2.5">
-              <div class="flex-1 min-w-0 space-y-2">
-                <div class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
-                  <div class="text-[11px] font-bold uppercase tracking-wide text-slate-500">Phân loại sản phẩm</div>
-                  <div class="font-bold text-sm sm:text-base text-slate-900 break-words">${esc(pr.sku_or_variation||"—")}</div>
-                </div>
-                <div class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
-                  <div class="text-[11px] font-bold uppercase tracking-wide text-slate-500">SKU</div>
-                  <div class="font-mono font-bold text-sm sm:text-base text-slate-900 break-all">${esc(pr.product_sku||"—")}</div>
-                </div>
+        <div class="border-b last:border-b-0 p-3 sm:p-3.5">
+          <div class="flex gap-3 items-stretch">
+            <div class="w-24 h-24 sm:w-28 sm:h-28 shrink-0 self-center">
+              ${pr.product_image_url
+                ? `<img src="${esc(pr.product_image_url)}" alt="${esc(pr.product_name||"Ảnh sản phẩm")}" class="w-full h-full object-cover rounded-xl bg-slate-50 border border-slate-100" onerror="this.style.display='none';this.nextElementSibling.classList.remove('hidden')">
+                   <div class="hidden w-full h-full rounded-xl bg-slate-100 flex items-center justify-center text-slate-400 text-xs text-center px-1">Không tải được ảnh</div>`
+                : `<div class="w-full h-full rounded-xl bg-slate-100 flex items-center justify-center text-slate-400 text-xs">Không có ảnh</div>`
+              }
+            </div>
+            <div class="flex-1 min-w-0 space-y-1.5">
+              <div class="font-extrabold text-lg sm:text-xl text-slate-900 leading-snug">${esc(pr.product_name||"—")}</div>
+              <div class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5">
+                <span class="text-[11px] font-bold uppercase tracking-wide text-slate-500">Phân loại: </span>
+                <span class="font-bold text-sm sm:text-base text-slate-900 break-words">${esc(pr.sku_or_variation||"—")}</span>
               </div>
-              <div class="w-24 sm:w-28 shrink-0 bg-orange-50 border-2 border-[#ee4d2d]/30 rounded-xl flex flex-col items-center justify-center px-2 py-2 text-center">
-                <div class="text-[11px] font-extrabold uppercase tracking-wide text-slate-600">Số lượng</div>
-                <div class="qty text-[#ee4d2d] mt-1">×${esc(pr.quantity ?? 0)}</div>
-              </div>
+              ${costText(pr) ? `
+              <div class="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-1.5">
+                <span class="text-[11px] font-bold uppercase tracking-wide text-emerald-700">Giá nhập: </span>
+                <span class="font-extrabold text-sm sm:text-base text-emerald-800">${esc(costText(pr))}</span>
+              </div>` : ""}
+            </div>
+            <div class="w-[4.5rem] sm:w-24 shrink-0 bg-orange-50 border-2 border-[#ee4d2d]/30 rounded-xl flex flex-col items-center justify-center px-1.5 py-2 text-center">
+              <div class="text-[11px] font-extrabold uppercase tracking-wide text-slate-600">Số lượng</div>
+              <div class="qty text-[#ee4d2d] mt-1">×${esc(pr.quantity ?? 0)}</div>
             </div>
           </div>
+          <div class="mt-2 text-xs text-slate-400 font-mono break-all">SKU: ${esc(pr.product_sku||"—")}</div>
         </div>`).join("")}
       <div class="p-3.5 sm:p-4 bg-slate-50 border-t border-slate-200 grid grid-cols-2 gap-2.5 text-sm">
         <div class="bg-white border border-slate-200 rounded-xl px-3 py-2">
@@ -693,14 +735,42 @@ $("btnStopScan").onclick = stopScan;
 
 renderPackedList();
 
-/* ============ KHỞI TẠO ĐỒNG BỘ ============ */
-cacheLoad().then(() => {
-  syncOrders(false); // đồng bộ ngay khi mở app
+/* ============ KHỞI TẠO + SPLASH ============
+   Vào app là hiện màn hình tải trước: tải đơn về máy xong mới vào giao diện
+   chính, tránh cảnh vừa vào đã thấy "chưa đồng bộ / tra trực tiếp server".
+   - Máy đã có dữ liệu từ lần trước: splash chỉ thoáng qua (~0,7s) trong lúc
+     làm mới dữ liệu ở nền.
+   - Lần đầu (máy trống): chờ đồng bộ xong mới vào; quá 5 giây thì hiện nút
+     "Vào app ngay" để không ai bị kẹt ở màn hình chờ khi server chậm. */
+let splashHidden = false;
+function setSplashStatus(t) { const el = $("splashStatus"); if (el && !splashHidden) el.textContent = t; }
+function hideSplash() {
+  if (splashHidden) return;
+  splashHidden = true;
+  const s = $("splash");
+  if (s) { s.classList.add("opacity-0", "pointer-events-none"); setTimeout(() => s.remove(), 400); }
+}
+$("btnSkipSplash").onclick = () => hideSplash();
+
+(async function initApp() {
+  await cacheLoad();
+  renderAwaitingPickup();
   setInterval(() => { if (document.visibilityState === "visible") syncOrders(false); }, SYNC_INTERVAL_MS);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && Date.now() - lastSyncAt > SYNC_INTERVAL_MS) syncOrders(false);
   });
-});
+  if (orderCache.size > 0) {
+    setSplashStatus(`Đã có ${orderCache.size} đơn trên máy — đang làm mới dữ liệu…`);
+    syncOrders(false); // làm mới ở nền, không chặn vào app
+    setTimeout(hideSplash, 700);
+  } else {
+    setSplashStatus("Đang tải đơn về máy lần đầu…");
+    setTimeout(() => { const b = $("btnSkipSplash"); if (b && !splashHidden) b.classList.remove("hidden"); }, 5000);
+    await syncOrders(false);
+    if (orderCache.size > 0) setSplashStatus(`✔️ Đã tải ${orderCache.size} đơn — vào app!`);
+    hideSplash();
+  }
+})();
 
 /* ============ PWA / GHIM RA MÀN HÌNH ============ */
 (() => {

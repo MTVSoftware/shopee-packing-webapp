@@ -29,6 +29,11 @@
  * Đơn chưa có tracking_number bị bỏ qua (chưa quét được); khi extension
  * đồng bộ bổ sung mã vận đơn, lần sync kế tiếp của webapp sẽ nhận được,
  * và webapp còn lớp tra trực tiếp trên server nên không sót đơn.
+ *
+ * GIÁ NHẬP: muốn webapp hiện "Giá nhập" cả ở lần tra trực tiếp (không chỉ
+ * khi đồng bộ), lặp lại đúng logic tab SkuCosts ở trên trong
+ * lookupByTracking_ của file cũ: tra costBySku theo product_sku (cột E
+ * của OrderItems) và gắn product.cost_price_text trước khi trả về.
  *************************************************/
 
 function handleExportOrders_() {
@@ -39,18 +44,34 @@ function handleExportOrders_() {
   const orderRows = readDataRows_(ordersSheet, SHEET_HEADERS.Orders.length);
   const itemRows = readDataRows_(itemsSheet, SHEET_HEADERS.OrderItems.length);
 
+  // Giá nhập (TUỲ CHỌN): nếu spreadsheet có tab "SkuCosts" với 2 cột
+  //   product_sku | cost_price_text
+  // thì gắn cost_price_text vào từng sản phẩm theo product_sku để webapp
+  // hiển thị "Giá nhập". Không có tab này thì bỏ qua — webapp tự ẩn dòng giá.
+  const costBySku = new Map();
+  const costSheet = spreadsheet.getSheetByName("SkuCosts");
+  if (costSheet && costSheet.getLastRow() > 1) {
+    costSheet.getRange(2, 1, costSheet.getLastRow() - 1, 2).getValues().forEach(r => {
+      const sku = String(r[0] || "").trim();
+      if (sku) costBySku.set(sku, String(r[1] || ""));
+    });
+  }
+
   // Nhóm sản phẩm theo order_code — cùng cách lookupByTracking_ đang làm.
   const productsByOrder = new Map();
   itemRows.forEach(row => {
     const code = String(row[0] || "");
     if (!productsByOrder.has(code)) productsByOrder.set(code, []);
-    productsByOrder.get(code).push({
+    const product = {
       product_name: String(row[1] || ""),
       product_image_url: String(row[2] || ""),
       sku_or_variation: String(row[3] || ""),
       product_sku: String(row[4] || ""),
       quantity: Number(row[5] || 0)
-    });
+    };
+    const cost = costBySku.get(product.product_sku);
+    if (cost) product.cost_price_text = cost;
+    productsByOrder.get(code).push(product);
   });
 
   const orders = [];
