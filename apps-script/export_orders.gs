@@ -34,6 +34,12 @@
  * khi đồng bộ), lặp lại đúng logic tab SkuCosts ở trên trong
  * lookupByTracking_ của file cũ: tra costBySku theo product_sku (cột E
  * của OrderItems) và gắn product.cost_price_text trước khi trả về.
+ *
+ * TÊN TRA CỨU: nếu có tab "SkuMap" (do sku_mapping.gs tạo), sản phẩm nào
+ * đã map (matched = TRUE) sẽ được THAY product_name bằng lookup_name —
+ * tức "Tên sản phẩm (tra cứu)" của file MTV Quản lý. Chưa map thì giữ
+ * nguyên tên Shopee. Đồng thời giá nhập tra cả theo SKU hiệu lực (mã
+ * cuối) để đơn có product_sku nhiều mã vẫn ra giá.
  *************************************************/
 
 function handleExportOrders_() {
@@ -57,19 +63,37 @@ function handleExportOrders_() {
     });
   }
 
+  // Tên tra cứu (TUỲ CHỌN): tab "SkuMap" của sku_mapping.gs.
+  // Key: order_code|product_sku_raw -> lookup_name, chỉ lấy dòng matched.
+  // Cột SkuMap: A order_code | B product_sku_raw | D matched | E lookup_name
+  const lookupNames = new Map();
+  const mapSheet = spreadsheet.getSheetByName("SkuMap");
+  if (mapSheet && mapSheet.getLastRow() > 1) {
+    mapSheet.getRange(2, 1, mapSheet.getLastRow() - 1, 5).getValues().forEach(r => {
+      const matched = r[3] === true || String(r[3]).toUpperCase() === "TRUE";
+      if (matched && r[4]) lookupNames.set(String(r[0]) + "|" + String(r[1]), String(r[4]));
+    });
+  }
+
   // Nhóm sản phẩm theo order_code — cùng cách lookupByTracking_ đang làm.
   const productsByOrder = new Map();
   itemRows.forEach(row => {
     const code = String(row[0] || "");
     if (!productsByOrder.has(code)) productsByOrder.set(code, []);
+    const rawSku = String(row[4] || "");
+    const lookupName = lookupNames.get(code + "|" + rawSku);
     const product = {
-      product_name: String(row[1] || ""),
+      // Đã map -> "Tên sản phẩm (tra cứu)"; chưa map -> tên Shopee gốc.
+      product_name: lookupName || String(row[1] || ""),
       product_image_url: String(row[2] || ""),
       sku_or_variation: String(row[3] || ""),
-      product_sku: String(row[4] || ""),
+      product_sku: rawSku,
       quantity: Number(row[5] || 0)
     };
-    const cost = costBySku.get(product.product_sku);
+    // Giá nhập: tra theo SKU gốc, không có thì tra theo SKU hiệu lực
+    // (mã cuối — dùng effectiveSku_ của sku_mapping.gs nếu đã lắp file đó).
+    let cost = costBySku.get(rawSku);
+    if (!cost && typeof effectiveSku_ === "function") cost = costBySku.get(effectiveSku_(rawSku));
     if (cost) product.cost_price_text = cost;
     productsByOrder.get(code).push(product);
   });
