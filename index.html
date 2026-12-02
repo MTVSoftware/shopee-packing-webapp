@@ -94,7 +94,10 @@
       <h2 class="font-bold text-slate-700">📦 Danh sách đơn đã đóng gói (<span id="statPackedList">0</span>)</h2>
       <button id="btnClearPacked" class="text-xs text-red-600 font-bold">Xoá danh sách</button>
     </div>
+    <input id="packedSearch" type="text" autocomplete="off" placeholder="🔎 Tìm kiện đã đóng: gõ số kiện, mã vận đơn hoặc tên sản phẩm…"
+      class="w-full mt-3 border-2 border-slate-200 focus:border-[#ee4d2d] outline-none rounded-xl px-3 py-2.5 text-sm font-bold">
     <div id="packedList" class="mt-2 divide-y text-sm"></div>
+    <p id="packedNoMatch" class="hidden text-slate-400 text-sm mt-2">Không tìm thấy kiện nào khớp ô tìm kiếm.</p>
     <p id="packedEmpty" class="text-slate-400 text-sm mt-2">Chưa có đơn nào được đánh dấu đã đóng gói.</p>
   </section>
 
@@ -103,7 +106,7 @@
     <summary class="font-bold text-slate-700 cursor-pointer">⚙️ Cài đặt API (bấm để mở)</summary>
     <div class="space-y-2 mt-3">
       <label class="block">Apps Script URL<input id="cfgUrl" class="w-full border rounded-lg px-2 py-2 font-mono text-xs"></label>
-      <label class="block">Token<input id="cfgToken" class="w-full border rounded-lg px-2 py-2 font-mono text-xs"></label>
+      <label class="block">Token<input id="cfgToken" type="password" autocomplete="off" class="w-full border rounded-lg px-2 py-2 font-mono text-xs"></label>
       <label class="flex items-center gap-2"><input id="cfgProxy" type="checkbox" class="w-4 h-4"> Dùng proxy Cloudflare <span class="font-mono text-xs">/api/lookup</span> (khuyên bật khi đã deploy — tránh lỗi CORS của Google)</label>
       <button id="btnSaveCfg" class="bg-slate-900 text-white font-bold px-4 py-2 rounded-lg">Lưu cài đặt</button>
       <p class="text-xs text-slate-500">Lưu ý: token để trong web tĩnh thì ai mở web cũng xem được mã nguồn. Chỉ nên dùng nội bộ / đặt Cloudflare Access bảo vệ trang nếu đưa ra ngoài.</p>
@@ -127,7 +130,8 @@ $("btnSaveCfg").onclick = () => {
 };
 
 /* ============ STATE (local, theo máy đóng gói) ============ */
-const todayKey = () => new Date().toISOString().slice(0,10);
+const dayKeyOf = (iso) => { if (!iso) return ""; const d = new Date(iso); if (isNaN(d)) return String(iso).slice(0,10); return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0"); };
+const todayKey = () => dayKeyOf(new Date().toISOString());
 let packed = JSON.parse(localStorage.getItem("pack_packed") || "{}");   // tracking -> {parcel, at, order_code, product_name, qty}
 let current = null; // {tracking, data}
 const saveState = () => { localStorage.setItem("pack_packed", JSON.stringify(packed)); };
@@ -296,6 +300,14 @@ function render(data, tracking){
   }
   const p = packed[tracking];
   let anyCancelled = false;
+  const allProducts = data.orders.flatMap(o => o.products || []);
+  const totalQtyAll = allProducts.reduce((s, x) => s + (+x.quantity || 0), 0);
+  if (allProducts.length > 1) {
+    const summary = document.createElement("div");
+    summary.className = "bg-orange-600 text-white rounded-2xl shadow p-4 text-center pop";
+    summary.innerHTML = `🧮 ĐƠN NÀY CÓ <span class="text-3xl font-black align-middle">${allProducts.length}</span> LOẠI SẢN PHẨM — TỔNG CẦN LẤY <span class="text-3xl font-black align-middle">×${totalQtyAll}</span> MÓN<br><span class="text-sm font-normal">Kiểm tra đủ từng loại ở các thẻ bên dưới trước khi bấm đã đóng gói.</span>`;
+    box.appendChild(summary);
+  }
   data.orders.forEach(order => {
     const sysMeta = getSystemStatusMeta(order.system_status);
     const cancelled = /hủy|huỷ|cancel/i.test(order.order_status || "") || sysMeta.kind === "cancelled";
@@ -320,7 +332,7 @@ function render(data, tracking){
             }
           </div>
           <div class="p-3.5 sm:p-4 space-y-2.5">
-            <div class="font-bold text-base sm:text-lg text-slate-900 leading-snug">${esc(pr.product_name||"—")}</div>
+            <div class="font-extrabold text-xl sm:text-2xl text-slate-900 leading-snug">${esc(pr.product_name||"—")}</div>
             <div class="flex items-stretch gap-2.5">
               <div class="flex-1 min-w-0 space-y-2">
                 <div class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
@@ -363,6 +375,8 @@ function render(data, tracking){
       </div>`;
     box.appendChild(card);
   });
+  // Đơn đã hủy thì KHÔNG được bấm "Đã đóng gói xong" — ẩn hẳn nút để tránh đóng nhầm
+  $("btnPacked").style.display = anyCancelled ? "none" : "";
   if (anyCancelled) {
     cancelSound(p?.parcel);
     setCancelScreenBorder(true);
@@ -378,17 +392,22 @@ function render(data, tracking){
 function renderPackedList(){
   const today = todayKey();
   const entries = Object.entries(packed).sort((a, b) => new Date(b[1].at) - new Date(a[1].at));
-  const todayCount = entries.filter(([, p]) => (p.at || "").slice(0,10) === today).length;
+  const todayCount = entries.filter(([, p]) => dayKeyOf(p.at) === today).length;
   $("statPacked").textContent = todayCount;
   $("statPackedList").textContent = entries.length;
   $("packedEmpty").style.display = entries.length ? "none" : "";
-  $("packedList").innerHTML = entries.slice(0,100).map(([tracking, p]) => {
-    const isToday = (p.at || "").slice(0,10) === today;
+  const q = ($("packedSearch").value || "").trim().toLowerCase();
+  const visible = q
+    ? entries.filter(([tracking, p]) => tracking.toLowerCase().includes(q) || String(p.parcel).includes(q) || String(p.product_name || "").toLowerCase().includes(q))
+    : entries;
+  $("packedNoMatch").classList.toggle("hidden", !(q && !visible.length));
+  $("packedList").innerHTML = visible.slice(0,100).map(([tracking, p]) => {
+    const isToday = dayKeyOf(p.at) === today;
     const timeStr = isToday
       ? new Date(p.at).toLocaleTimeString("vi-VN")
       : new Date(p.at).toLocaleString("vi-VN", { day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit" });
     return `
-    <button type="button" class="w-full text-left py-2.5 flex items-center justify-between gap-2" onclick="relookup('${esc(tracking)}')">
+    <button type="button" data-tracking="${esc(tracking)}" class="w-full text-left py-2.5 flex items-center justify-between gap-2">
       <div class="min-w-0">
         <div class="flex items-center gap-2">
           <span class="inline-block px-2 py-0.5 rounded-lg text-xs font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300 shrink-0">📦 Kiện ${esc(p.parcel)}</span>
@@ -400,7 +419,12 @@ function renderPackedList(){
     </button>`;
   }).join("");
 }
-window.relookup = t => { unlockAudio(); $("trackingInput").value = t; doLookup(); };
+$("packedList").addEventListener("click", e => {
+  const b = e.target.closest("[data-tracking]");
+  if (!b) return;
+  unlockAudio(); $("trackingInput").value = b.dataset.tracking; doLookup();
+});
+$("packedSearch").addEventListener("input", renderPackedList);
 
 /* ============ FLOW ============ */
 async function doLookup(){
@@ -431,8 +455,12 @@ $("btnPacked").onclick = () => {
   if (packed[t]) { // huỷ đánh dấu
     if (!confirm("Huỷ đánh dấu đã đóng gói cho đơn " + t + " (kiện " + packed[t].parcel + ")?")) return;
     delete packed[t];
+    saveState(); renderPackedList();
+    $("btnPacked").textContent = "✅ ĐÃ ĐÓNG GÓI XONG";
+    hideAlert();
+    return;
   } else {
-    const used = Object.values(packed).filter(p => p.at.slice(0,10) === todayKey()).map(p => p.parcel);
+    const used = Object.values(packed).filter(p => dayKeyOf(p.at) === todayKey()).map(p => p.parcel);
     const parcel = used.length ? Math.max(...used) + 1 : 1;
     const firstOrder = current.data.orders?.[0];
     const totalQty = firstOrder ? firstOrder.products.reduce((s, x) => s + (+x.quantity || 0), 0) : 0;
@@ -445,11 +473,13 @@ $("btnPacked").onclick = () => {
     };
     showAlert(`📦 KIỆN SỐ <span class="text-4xl align-middle">${parcel}</span><br><span class="text-sm font-normal">Ghi ngay số ${parcel} lên phiếu / kiện hàng này.</span>`, "bg-green-600 text-white text-lg");
     okSound();
+    $("btnPacked").textContent = `✅ ĐÃ ĐÓNG RỒI — KIỆN SỐ ${parcel} (bấm để huỷ đánh dấu)`;
   }
-  saveState(); renderPackedList(); if (current.data) render(current.data, t);
+  // Không render() lại ở đây: render() sẽ xoá mất cảnh báo số kiện vừa hiện và phát lại âm thanh.
+  saveState(); renderPackedList();
 };
 $("btnNext").onclick = () => { current = null; stopCancelAlert(); $("result").classList.add("hidden"); $("actionBox").classList.add("hidden"); hideAlert(); $("trackingInput").value=""; $("trackingInput").focus(); window.scrollTo({top:0,behavior:"smooth"}); };
-$("btnClearPacked").onclick = () => { if (confirm("Xoá danh sách đơn đã đóng gói trên máy này?")) { packed={}; saveState(); renderPackedList(); if (current?.data) render(current.data, current.tracking); } };
+$("btnClearPacked").onclick = () => { if (confirm("Xoá TOÀN BỘ danh sách đơn đã đóng gói trên máy này (mọi ngày)? Việc này không khôi phục được.")) { packed={}; saveState(); renderPackedList(); $("btnPacked").textContent = "✅ ĐÃ ĐÓNG GÓI XONG"; hideAlert(); } };
 
 /* ============ CAMERA SCANNER (QR + Barcode) ============ */
 let scanner = null, scanning = false;
@@ -465,7 +495,8 @@ $("btnScan").onclick = async () => {
         formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE, Html5QrcodeSupportedFormats.CODE_128, Html5QrcodeSupportedFormats.CODE_39, Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.EAN_8, Html5QrcodeSupportedFormats.ITF, Html5QrcodeSupportedFormats.CODABAR] },
       async (decoded) => {
         const code = decoded.trim().toUpperCase();
-        if (!code || $("trackingInput").value === code && current?.tracking === code) return;
+        // Không chặn quét lại cùng một mã: đội đóng gói cần quét lại kiện đã đóng để kiểm tra đơn hủy.
+        if (!code) return;
         await stopScan();
         $("trackingInput").value = code; beep(1200,90);
         doLookup();
