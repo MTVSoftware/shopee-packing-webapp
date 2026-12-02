@@ -94,11 +94,15 @@ function processSkuMapping_() {
   const mapSheet = ensureTab_(spreadsheet, "SkuMap", SKU_MAP_HEADERS);
   const costsSheet = ensureTab_(spreadsheet, "SkuCosts", SKU_COSTS_HEADERS);
 
-  // Khóa đã map: order_code + product_sku_raw (dòng đã có trong SkuMap thì bỏ qua)
-  const doneKeys = new Set();
+  // Trạng thái đã có trong SkuMap: key -> { rowIndex, matched }
+  // Dòng đã MATCH thì bỏ qua; dòng CHƯA match thì quét lại mỗi lượt (để khi
+  // SKU được bổ sung vào file Quản lý, dòng tự chuyển thành matched và được
+  // cập nhật tại chỗ, không sinh dòng trùng).
+  const existing = new Map();
   if (mapSheet.getLastRow() > 1) {
-    mapSheet.getRange(2, 1, mapSheet.getLastRow() - 1, 2).getValues()
-      .forEach(r => doneKeys.add(String(r[0]) + "|" + String(r[1])));
+    mapSheet.getRange(2, 1, mapSheet.getLastRow() - 1, 4).getValues()
+      .forEach((r, i) => existing.set(String(r[0]) + "|" + String(r[1]),
+        { rowIndex: i + 2, matched: r[3] === true || String(r[3]).toUpperCase() === "TRUE" }));
   }
   // SkuCosts hiện có: effective_sku -> cost_price_text
   const costs = new Map();
@@ -110,23 +114,34 @@ function processSkuMapping_() {
   const master = readSkuMasterIndex_(); // <-- truy vấn chỉ-đọc sang file Quản lý
   const now = new Date().toISOString();
   const newRows = [];
-  let unmatched = 0;
+  let mappedCount = 0, unmatched = 0;
   itemRows.forEach(row => {
     const orderCode = String(row[0] || "");
     const rawSku = String(row[4] || "");
     if (!orderCode || !rawSku) return;
     const key = orderCode + "|" + rawSku;
-    if (doneKeys.has(key)) return;
-    doneKeys.add(key);
+    const prev = existing.get(key);
+    if (prev && prev.matched) return;
     const eff = effectiveSku_(rawSku);
     const info = master.get(eff);
     if (info) {
-      newRows.push([orderCode, rawSku, eff, true, info.lookup_name, info.variation,
-        info.unit, info.cost_price, info.sale_price, info.product_id, info.status, now]);
+      const outRow = [orderCode, rawSku, eff, true, info.lookup_name, info.variation,
+        info.unit, info.cost_price, info.sale_price, info.product_id, info.status, now];
+      if (prev) { // dòng chưa-match cũ -> cập nhật tại chỗ
+        mapSheet.getRange(prev.rowIndex, 1, 1, SKU_MAP_HEADERS.length).setValues([outRow]);
+        prev.matched = true;
+      } else {
+        newRows.push(outRow);
+        existing.set(key, { rowIndex: -1, matched: true });
+      }
+      mappedCount++;
       if (info.cost_price) costs.set(eff, formatVndText_(info.cost_price));
     } else {
+      if (!prev) { // chỉ ghi dòng chưa-match một lần; các lượt sau tự thử lại
+        newRows.push([orderCode, rawSku, eff, false, "", "", "", "", "", "", "Không có SKU này trong file Quản lý", now]);
+        existing.set(key, { rowIndex: -1, matched: false });
+      }
       unmatched++;
-      newRows.push([orderCode, rawSku, eff, false, "", "", "", "", "", "", "Không có SKU này trong file Quản lý", now]);
     }
   });
 
@@ -136,10 +151,10 @@ function processSkuMapping_() {
   // Viết lại SkuCosts (tab nhỏ, là tab của hệ thống map trong file đơn hàng)
   if (costs.size) {
     const rows = Array.from(costs.entries()).sort((a, b) => a[0].localeCompare(b[0]));
-    costsSheet.getRange(2, 1, Math.max(costsSheet.getLastRow() - 1, 0), 2).clearContent();
+    if (costsSheet.getLastRow() > 1) costsSheet.getRange(2, 1, costsSheet.getLastRow() - 1, 2).clearContent();
     costsSheet.getRange(2, 1, rows.length, 2).setValues(rows);
   }
-  return { mapped: newRows.length - unmatched, unmatched: unmatched };
+  return { mapped: mappedCount, unmatched: unmatched };
 }
 
 /** Entry cho trigger/chạy tay — có khóa riêng, gọi bản gốc ở trong. */
