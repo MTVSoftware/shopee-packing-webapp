@@ -10,7 +10,7 @@
 <style>
   body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
   #reader video{border-radius:1rem}
-  .qty{font-size:4.2rem;line-height:1;font-weight:900}
+  .qty{font-size:clamp(2.25rem,9vw,3.5rem);line-height:1;font-weight:900}
   @keyframes pop{0%{transform:scale(.96);opacity:.4}100%{transform:scale(1);opacity:1}}
   .pop{animation:pop .18s ease-out}
   @keyframes blink{0%,100%{opacity:1}50%{opacity:.35}}
@@ -35,16 +35,16 @@
   </div>
 </header>
 
-<main class="max-w-2xl mx-auto px-3 sm:px-4 space-y-3 mt-3">
+<main class="max-w-xl mx-auto px-3 sm:px-4 space-y-3 mt-3">
 
   <!-- INPUT -->
-  <section class="bg-white rounded-2xl shadow p-4 space-y-3">
-    <label class="font-bold text-slate-700 text-sm">Mã vận đơn (quét súng barcode / nhập tay / dán)</label>
+  <section class="bg-white rounded-2xl shadow p-3.5 sm:p-4 space-y-2.5 sm:space-y-3">
+    <label class="font-bold text-slate-700 text-sm block">Mã vận đơn (quét súng barcode / nhập tay / dán)</label>
     <div class="flex gap-2">
       <input id="trackingInput" type="text" inputmode="text" autocomplete="off" autofocus
         placeholder="VD: SPXVN06975227618C"
-        class="flex-1 min-w-0 border-2 border-slate-300 focus:border-[#ee4d2d] outline-none rounded-xl px-3 py-3 text-lg font-mono font-bold uppercase">
-      <button id="btnLookup" class="bg-[#ee4d2d] text-white font-bold px-4 rounded-xl active:scale-95 transition shrink-0">Tra cứu</button>
+        class="flex-1 min-w-0 border-2 border-slate-300 focus:border-[#ee4d2d] outline-none rounded-xl px-3 py-3 text-base sm:text-lg font-mono font-bold uppercase">
+      <button id="btnLookup" class="bg-[#ee4d2d] text-white font-bold px-4 sm:px-5 rounded-xl active:scale-95 transition shrink-0 text-sm sm:text-base">Tra cứu</button>
     </div>
     <div class="flex gap-2">
       <button id="btnScan" class="flex-1 bg-slate-900 text-white font-bold py-3 rounded-xl active:scale-[.98] transition">📷 Mở camera quét QR / Barcode</button>
@@ -115,46 +115,139 @@ let current = null; // {tracking, data}
 const saveState = () => { localStorage.setItem("pack_packed", JSON.stringify(packed)); localStorage.setItem("pack_history", JSON.stringify(history)); };
 
 /* ============ SOUND / VIBRATE / SCREEN ALERT ============ */
-let AC, cancelAudioTimers = [];
+let AC, acBufferUnlocked = false, audioElUnlocked = false, audioElUnlocking = false, cancelPlaying = false, cancelAudioTimers = [];
+
+function makeSirenWavDataUrl() {
+  const sr = 22050, pulseLen = Math.floor(sr * 0.2), pulses = 6, total = pulseLen * pulses;
+  const buf = new ArrayBuffer(44 + total * 2), v = new DataView(buf);
+  const wStr = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  wStr(0, "RIFF"); v.setUint32(4, 36 + total * 2, true); wStr(8, "WAVE");
+  wStr(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  wStr(36, "data"); v.setUint32(40, total * 2, true);
+  const fade = Math.floor(sr * 0.008);
+  for (let p = 0; p < pulses; p++) {
+    const freq = p % 2 === 0 ? 980 : 640;
+    for (let i = 0; i < pulseLen; i++) {
+      const idx = p * pulseLen + i;
+      const env = i < fade ? i / fade : (i > pulseLen - fade ? (pulseLen - i) / fade : 1);
+      const t = i / sr;
+      const sample = (0.72 * Math.sin(2 * Math.PI * freq * t) + 0.28 * Math.sin(4 * Math.PI * freq * t)) * env * 0.85;
+      v.setInt16(44 + idx * 2, Math.max(-32767, Math.min(32767, Math.round(sample * 32767))), true);
+    }
+  }
+  const bytes = new Uint8Array(buf);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 8192) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+  }
+  return "data:audio/wav;base64," + btoa(bin);
+}
+
+const cancelAudioEl = (() => {
+  try {
+    const a = new Audio(makeSirenWavDataUrl());
+    a.preload = "auto";
+    a.setAttribute("playsinline", "");
+    return a;
+  } catch(e) { return null; }
+})();
+
 const unlockAudio = () => {
   try {
-    AC = AC || new (window.AudioContext || window.webkitAudioContext)();
-    if (AC.state === "suspended") AC.resume();
+    if (navigator.audioSession && navigator.audioSession.type !== "playback") {
+      navigator.audioSession.type = "playback";
+    }
   } catch(e) {}
+  try {
+    AC = AC || new (window.AudioContext || window.webkitAudioContext)();
+    if (AC.state !== "running") AC.resume().catch(() => {});
+    if (!acBufferUnlocked) {
+      const b = AC.createBuffer(1, 1, 22050), s = AC.createBufferSource();
+      s.buffer = b; s.connect(AC.destination); s.start(0);
+      acBufferUnlocked = true;
+    }
+  } catch(e) {}
+  if (!audioElUnlocked && !audioElUnlocking && cancelAudioEl) {
+    audioElUnlocking = true;
+    cancelAudioEl.muted = true;
+    const pr = cancelAudioEl.play();
+    if (pr && pr.then) {
+      pr.then(() => {
+        if (!cancelPlaying) { cancelAudioEl.pause(); cancelAudioEl.currentTime = 0; }
+        cancelAudioEl.muted = false;
+        audioElUnlocked = true;
+        audioElUnlocking = false;
+      }).catch(() => {
+        cancelAudioEl.muted = false;
+        audioElUnlocking = false;
+      });
+    } else {
+      audioElUnlocking = false;
+    }
+  }
 };
-const beep = (f=880, d=120, type="sine", vol=.25) => {
+document.addEventListener("pointerdown", unlockAudio, { passive: true });
+document.addEventListener("touchstart", unlockAudio, { passive: true });
+
+const playTone = (f=880, d=120, type="sine", vol=.25, offset=0) => {
   try {
     unlockAudio();
-    const o = AC.createOscillator(), g = AC.createGain();
-    o.type = type; o.frequency.value = f; o.connect(g); g.connect(AC.destination);
-    o.start();
-    g.gain.setValueAtTime(vol, AC.currentTime);
-    g.gain.exponentialRampToValueAtTime(.001, AC.currentTime + d/1000);
-    o.stop(AC.currentTime + d/1000);
+    const startTone = () => {
+      const t0 = AC.currentTime + offset;
+      const o = AC.createOscillator(), g = AC.createGain();
+      o.type = type; o.frequency.value = f; o.connect(g); g.connect(AC.destination);
+      g.gain.setValueAtTime(vol, t0);
+      g.gain.exponentialRampToValueAtTime(.001, t0 + d/1000);
+      o.start(t0);
+      o.stop(t0 + d/1000);
+    };
+    if (AC.state === "running") startTone();
+    else AC.resume().then(startTone).catch(() => {});
   } catch(e) {}
 };
-const okSound = () => { beep(880,110); setTimeout(()=>beep(1320,140),110); navigator.vibrate && navigator.vibrate(60); };
-const errSound = () => { beep(220,260,"square"); navigator.vibrate && navigator.vibrate([120,60,120]); };
+const beep = (f=880, d=120, type="sine", vol=.25) => playTone(f, d, type, vol, 0);
+const okSound = () => { playTone(880,110,"sine",.25,0); playTone(1320,140,"sine",.25,.11); navigator.vibrate && navigator.vibrate(60); };
+const errSound = () => { playTone(220,260,"square",.25,0); navigator.vibrate && navigator.vibrate([120,60,120]); };
+
+function playWebAudioSiren() {
+  const pattern = [
+    [980, 180, 0], [640, 180, .19],
+    [980, 180, .39], [640, 180, .58],
+    [980, 220, .78], [640, 260, 1.01]
+  ];
+  pattern.forEach(([freq, dur, offset]) => playTone(freq, dur, "sawtooth", .42, offset));
+}
 
 function stopCancelAlert() {
+  cancelPlaying = false;
   cancelAudioTimers.forEach(t => clearTimeout(t));
   cancelAudioTimers = [];
+  try {
+    if (cancelAudioEl) { cancelAudioEl.pause(); cancelAudioEl.currentTime = 0; }
+  } catch(e) {}
   try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch(e) {}
   setCancelScreenBorder(false);
 }
 
 function cancelSound(parcel) {
   stopCancelAlert();
-  // Chuỗi còi báo động khẩn cấp (cao - thấp lặp lại)
-  const pattern = [
-    [980, 170, 0], [640, 170, 180],
-    [980, 170, 380], [640, 170, 560],
-    [980, 220, 760], [640, 280, 990]
-  ];
-  pattern.forEach(([freq, dur, delay]) => {
-    cancelAudioTimers.push(setTimeout(() => beep(freq, dur, "sawtooth", .38), delay));
-  });
-  navigator.vibrate && navigator.vibrate([250, 100, 250, 100, 400]);
+  cancelPlaying = true;
+  navigator.vibrate && navigator.vibrate([300, 100, 300, 100, 450]);
+
+  if (cancelAudioEl) {
+    try {
+      cancelAudioEl.muted = false;
+      cancelAudioEl.volume = 1;
+      cancelAudioEl.currentTime = 0;
+      const p = cancelAudioEl.play();
+      if (p && p.catch) p.catch(() => playWebAudioSiren());
+    } catch(e) {
+      playWebAudioSiren();
+    }
+  } else {
+    playWebAudioSiren();
+  }
 
   // Đọc giọng Việt nếu thiết bị có sẵn voice tiếng Việt
   try {
@@ -180,8 +273,8 @@ function setCancelScreenBorder(active) {
       el = document.createElement("div");
       el.id = "cancelScreenBorder";
       el.setAttribute("aria-hidden", "true");
-      el.className = "fixed inset-0 pointer-events-none z-50 cancel-edge-flash";
-      el.style.boxShadow = "inset 0 0 0 8px #ef4444, inset 0 0 46px 14px rgba(220, 38, 38, 0.85)";
+      el.className = "pointer-events-none cancel-edge-flash";
+      el.style.cssText = "position:fixed;inset:0;width:100vw;height:100dvh;pointer-events:none;z-index:9999;box-sizing:border-box;border:8px solid #ef4444;background:rgba(220,38,38,0.12);box-shadow:inset 0 0 36px 12px rgba(220,38,38,0.85);";
       document.body.appendChild(el);
     }
     el.classList.remove("hidden");
@@ -253,6 +346,20 @@ function getSystemStatusMeta(rawStatus) {
   };
 }
 
+function getOrderDateText(order) {
+  const direct = order.order_date || order.created_at || order.order_created_at || order.create_time || order.date;
+  if (direct) return String(direct).trim();
+  const code = String(order.order_code || "").trim();
+  const m = /^(\d{2})(\d{2})(\d{2})/.exec(code);
+  if (m) {
+    const yy = +m[1], mm = +m[2], dd = +m[3];
+    if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+      return `${String(dd).padStart(2, "0")}/${String(mm).padStart(2, "0")}/20${String(yy).padStart(2, "0")}`;
+    }
+  }
+  return "—";
+}
+
 function showAlert(html, cls){ const a=$("alertBox"); a.className = "rounded-2xl p-4 font-bold text-center pop " + cls; a.innerHTML = html; a.classList.remove("hidden"); }
 function hideAlert(){ $("alertBox").classList.add("hidden"); }
 
@@ -269,45 +376,66 @@ function render(data, tracking){
     const cancelled = /hủy|huỷ|cancel/i.test(order.order_status || "") || sysMeta.kind === "cancelled";
     if (cancelled) {
       anyCancelled = true;
-      showAlert("🛑 ĐƠN ĐÃ HỦY — KHÔNG ĐÓNG GÓI!" + (p ? `<br>⚠️ ĐÃ ĐÓNG Ở KIỆN SỐ ${p.parcel} lúc ${new Date(p.at).toLocaleTimeString("vi-VN")} — tìm kiện số ${p.parcel} để lấy ra.` : "<br>Đơn này chưa đóng — bỏ phiếu ra, không lấy hàng."), "bg-red-600 text-white text-lg blink");
+      showAlert("🛑 ĐƠN ĐÃ HỦY — KHÔNG ĐÓNG GÓI!" + (p ? `<br>⚠️ ĐÃ ĐÓNG Ở KIỆN SỐ ${p.parcel} lúc ${new Date(p.at).toLocaleTimeString("vi-VN")} — tìm kiện số ${p.parcel} để lấy ra.` : "<br>Đơn này chưa đóng — bỏ phiếu ra, không lấy hàng."), "bg-red-600 text-white text-base sm:text-lg blink");
     }
-    else if (p) showAlert(`⚠️ ĐƠN NÀY ĐÃ ĐÓNG GÓI RỒI — KIỆN SỐ ${p.parcel}<br><span class='text-sm font-normal'>Đóng lúc ${new Date(p.at).toLocaleString("vi-VN")}. Đừng đóng trùng!</span>`, "bg-amber-400 text-amber-950 text-lg");
-    else if (sysMeta.kind === "packed") showAlert(`⚠️ ĐƠN ĐÃ ĐÓNG GÓI TRÊN HỆ THỐNG (${esc(sysMeta.label)})<br><span class='text-sm font-normal'>Hệ thống ghi nhận đơn này đã đóng gói. Kiểm tra kỹ để tránh đóng trùng!</span>`, "bg-amber-400 text-amber-950 text-lg");
+    else if (p) showAlert(`⚠️ ĐƠN NÀY ĐÃ ĐÓNG GÓI RỒI — KIỆN SỐ ${p.parcel}<br><span class='text-sm font-normal'>Đóng lúc ${new Date(p.at).toLocaleString("vi-VN")}. Đừng đóng trùng!</span>`, "bg-amber-400 text-amber-950 text-base sm:text-lg");
+    else if (sysMeta.kind === "packed") showAlert(`⚠️ ĐƠN ĐÃ ĐÓNG GÓI TRÊN HỆ THỐNG (${esc(sysMeta.label)})<br><span class='text-sm font-normal'>Hệ thống ghi nhận đơn này đã đóng gói. Kiểm tra kỹ để tránh đóng trùng!</span>`, "bg-amber-400 text-amber-950 text-base sm:text-lg");
 
-    const totalQty = order.products.reduce((s,x)=>s+(+x.quantity||0),0);
+    const orderDate = getOrderDateText(order);
     const card = document.createElement("div");
     card.className = "bg-white rounded-2xl shadow overflow-hidden pop " + sysMeta.cardBorder;
     card.innerHTML = `
-      <div class="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 ${sysMeta.bannerCls}">
-        <span class="text-xs font-bold uppercase tracking-wide opacity-80">Trạng thái hệ thống</span>
-        <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-sm font-extrabold border ${sysMeta.badgeCls}">
-          <span>${sysMeta.icon}</span>
-          <span>${esc(sysMeta.label)}</span>
-        </span>
-      </div>
-      <div class="p-4 border-b bg-slate-50">
-        <div class="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-          <span>Mã đơn: <b class="font-mono">${esc(order.order_code||"")}</b></span>
-          <span>Trạng thái đơn: <b>${esc(order.order_status||"")}</b></span>
-          <span>Tổng tiền: <b>${esc(order.total_price_text||"")}</b> (${esc(order.payment_method||"")})</span>
-          <span>${esc(order.shipping_service||"")} • ${esc(order.status_description||"")}</span>
-          ${order.order_url ? `<a class="text-blue-600 underline" target="_blank" rel="noopener" href="${esc(order.order_url)}">Mở trên Shopee ↗</a>` : ""}
-        </div>
-        <div class="mt-2 text-lg">Tổng cần lấy: <b class="text-[#ee4d2d]">${totalQty} món</b> • ${order.products.length} loại sản phẩm</div>
-      </div>
       ${order.products.map(pr => `
-        <div class="flex gap-3 p-4 border-b last:border-0 items-center">
-          <img src="${esc(pr.product_image_url||"")}" alt="" class="w-28 h-28 sm:w-36 sm:h-36 object-cover rounded-xl border bg-slate-100 shrink-0" onerror="this.style.visibility='hidden'">
-          <div class="flex-1 min-w-0">
-            <div class="font-bold text-base sm:text-lg leading-snug">${esc(pr.product_name||"")}</div>
-            <div class="mt-1 text-slate-600">Phân loại: <b class="text-slate-900">${esc(pr.sku_or_variation||"—")}</b></div>
-            <div class="text-slate-500 text-sm">SKU: <span class="font-mono">${esc(pr.product_sku||"")}</span></div>
+        <div class="border-b last:border-b-0">
+          <div class="w-full bg-white p-2.5 sm:p-3 border-b border-slate-100 flex items-center justify-center">
+            ${pr.product_image_url
+              ? `<img src="${esc(pr.product_image_url)}" alt="${esc(pr.product_name||"Ảnh sản phẩm")}" class="w-full max-h-80 sm:max-h-96 aspect-square object-contain rounded-xl bg-slate-50" onerror="this.style.display='none';this.nextElementSibling.classList.remove('hidden')">
+                 <div class="hidden w-full h-48 rounded-xl bg-slate-100 flex items-center justify-center text-slate-400 text-sm">Không tải được ảnh</div>`
+              : `<div class="w-full h-48 rounded-xl bg-slate-100 flex items-center justify-center text-slate-400 text-sm">Không có ảnh</div>`
+            }
           </div>
-          <div class="text-center shrink-0 px-1">
-            <div class="text-xs font-bold text-slate-500">SỐ LƯỢNG</div>
-            <div class="qty text-[#ee4d2d]">×${pr.quantity}</div>
+          <div class="p-3.5 sm:p-4 space-y-2.5">
+            <div class="font-bold text-base sm:text-lg text-slate-900 leading-snug">${esc(pr.product_name||"—")}</div>
+            <div class="flex items-stretch gap-2.5">
+              <div class="flex-1 min-w-0 space-y-2">
+                <div class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+                  <div class="text-[11px] font-bold uppercase tracking-wide text-slate-500">Phân loại sản phẩm</div>
+                  <div class="font-bold text-sm sm:text-base text-slate-900 break-words">${esc(pr.sku_or_variation||"—")}</div>
+                </div>
+                <div class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+                  <div class="text-[11px] font-bold uppercase tracking-wide text-slate-500">SKU</div>
+                  <div class="font-mono font-bold text-sm sm:text-base text-slate-900 break-all">${esc(pr.product_sku||"—")}</div>
+                </div>
+              </div>
+              <div class="w-24 sm:w-28 shrink-0 bg-orange-50 border-2 border-[#ee4d2d]/30 rounded-xl flex flex-col items-center justify-center px-2 py-2 text-center">
+                <div class="text-[11px] font-extrabold uppercase tracking-wide text-slate-600">Số lượng</div>
+                <div class="qty text-[#ee4d2d] mt-1">×${esc(pr.quantity ?? 0)}</div>
+              </div>
+            </div>
           </div>
-        </div>`).join("")}`;
+        </div>`).join("")}
+      <div class="p-3.5 sm:p-4 bg-slate-50 border-t border-slate-200 grid grid-cols-2 gap-2.5 text-sm">
+        <div class="bg-white border border-slate-200 rounded-xl px-3 py-2">
+          <div class="text-[11px] font-bold uppercase tracking-wide text-slate-500">Ngày đặt đơn</div>
+          <div class="font-bold text-slate-900 mt-0.5">${esc(orderDate)}</div>
+        </div>
+        <div class="bg-white border border-slate-200 rounded-xl px-3 py-2">
+          <div class="text-[11px] font-bold uppercase tracking-wide text-slate-500">Giá đơn hàng</div>
+          <div class="font-extrabold text-[#ee4d2d] text-base mt-0.5">${esc(order.total_price_text||"—")}</div>
+        </div>
+        ${!cancelled ? `
+          <div class="col-span-2 bg-white border border-slate-200 rounded-xl px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div class="text-[11px] font-bold uppercase tracking-wide text-slate-500">Trạng thái đơn hàng</div>
+              <div class="font-bold text-slate-900 mt-0.5">${esc(order.order_status||"—")}</div>
+            </div>
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-extrabold border ${sysMeta.badgeCls}">
+              <span>${sysMeta.icon}</span>
+              <span>${esc(sysMeta.label)}</span>
+            </span>
+          </div>
+        ` : ""}
+      </div>`;
     box.appendChild(card);
   });
   if (anyCancelled) {
@@ -318,7 +446,8 @@ function render(data, tracking){
   }
   box.classList.remove("hidden"); $("actionBox").classList.remove("hidden");
   $("btnPacked").textContent = p ? `✅ ĐÃ ĐÓNG RỒI — KIỆN SỐ ${p.parcel} (bấm để huỷ đánh dấu)` : "✅ ĐÃ ĐÓNG GÓI XONG";
-  window.scrollTo({ top: box.offsetTop - 70, behavior:"smooth" });
+  const scrollTarget = !$("alertBox").classList.contains("hidden") ? $("alertBox") : box;
+  window.scrollTo({ top: Math.max(0, scrollTarget.offsetTop - 70), behavior:"smooth" });
 }
 
 function renderHistory(){
@@ -402,7 +531,7 @@ $("btnScan").onclick = async () => {
   try {
     await scanner.start(
       { facingMode: "environment" },
-      { fps: 10, qrbox: { width: 280, height: 180 },
+      { fps: 10, qrbox: (w, h) => ({ width: Math.max(120, Math.min(260, Math.floor(w * 0.8))), height: Math.max(90, Math.min(170, Math.floor(h * 0.55))) }),
         formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE, Html5QrcodeSupportedFormats.CODE_128, Html5QrcodeSupportedFormats.CODE_39, Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.EAN_8, Html5QrcodeSupportedFormats.ITF, Html5QrcodeSupportedFormats.CODABAR] },
       async (decoded) => {
         const code = decoded.trim().toUpperCase();
