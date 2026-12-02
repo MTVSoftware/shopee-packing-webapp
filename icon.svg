@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="108" fill="#ee4d2d"/>
+  <!-- Parcel box -->
+  <path d="M126 190 L256 126 L386 190 L386 336 L256 400 L126 336 Z" fill="#ffffff" opacity="0.96"/>
+  <path d="M126 190 L256 254 L386 190" fill="none" stroke="#ee4d2d" stroke-width="18" stroke-linejoin="round"/>
+  <path d="M256 254 L256 400" fill="none" stroke="#ee4d2d" stroke-width="18" stroke-linecap="round"/>
+  <!-- Tape / barcode strip on top face -->
+  <path d="M188 158 L318 222" fill="none" stroke="#f97316" stroke-width="24" stroke-linecap="round"/>
+  <!-- Scan frame corners -->
+  <path d="M76 138 V96 Q76 76 96 76 H138" fill="none" stroke="#ffffff" stroke-width="20" stroke-linecap="round" opacity="0.9"/>
+  <path d="M374 76 H416 Q436 76 436 96 V138" fill="none" stroke="#ffffff" stroke-width="20" stroke-linecap="round" opacity="0.9"/>
+  <path d="M76 374 V416 Q76 436 96 436 H138" fill="none" stroke="#ffffff" stroke-width="20" stroke-linecap="round" opacity="0.9"/>
+  <path d="M374 436 H416 Q436 436 436 416 V374" fill="none" stroke="#ffffff" stroke-width="20" stroke-linecap="round" opacity="0.9"/>
+</svg>

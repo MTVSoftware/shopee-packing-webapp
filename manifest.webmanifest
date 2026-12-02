@@ -1,0 +1,32 @@
+{
+  "name": "Đóng Gói Shopee — Quét Mã Vận Đơn",
+  "short_name": "Đóng Gói",
+  "description": "Quét mã vận đơn Shopee để kiểm tra hàng cần đóng gói và cảnh báo đơn hủy.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f1f5f9",
+  "theme_color": "#ee4d2d",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
