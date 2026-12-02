@@ -52,9 +52,37 @@ chỉ cho email nhân viên đóng gói truy cập.
 - `POST {action:"check_status", tracking_number}` → Sheets tự báo đơn hủy theo dữ liệu sync mới nhất.
 Hai action này chỉ cần thêm ở Apps Script, giao diện đã có sẵn chỗ hiển thị cảnh báo.
 
+## Đồng bộ dữ liệu về máy (tra cứu tức thì)
+
+Đo thực tế 02/12/2026: mỗi lần gọi `lookup_by_tracking` qua Apps Script tốn
+~7–27 giây — đây là nút thắt tốc độ lớn nhất, không phải tốc độ quét mã.
+Từ bản này, webapp đồng bộ toàn bộ đơn về máy và tra cứu tại chỗ:
+
+- **Cơ chế 2 lớp, không bỏ sót đơn:** quét mã → tra trên máy trước (tức thì,
+  <10ms). Không thấy trên máy → tự động tra trực tiếp trên server như cũ, nên
+  đơn mới phát sinh chưa kịp đồng bộ vẫn tra được (chỉ chậm lần đầu).
+- **Làm mới dữ liệu:** tự đồng bộ khi mở app + mỗi 3 phút khi app đang mở +
+  nút "🔄 Đồng bộ ngay". Thanh đồng bộ luôn hiện "Đã đồng bộ lúc … • N đơn".
+- **Bắt đơn hủy kịp thời:** nếu dữ liệu trên máy cũ quá 3 phút, sau khi hiện
+  kết quả app lặng lẽ đối chiếu trạng thái với server ở nền và tự cập nhật
+  nếu trạng thái thay đổi (ví dụ đơn vừa hủy).
+- **Lưu trữ:** IndexedDB (fallback localStorage), bản sao chỉ là bộ nhớ đệm —
+  server vẫn là nguồn sự thật.
+
+### Việc cần làm ở phía Apps Script (1 lần)
+Webapp gọi action mới `export_orders` qua proxy `/api/sync`. Muốn đồng bộ
+hoạt động, mở project Apps Script hiện tại và lắp thêm file mẫu
+[`apps-script/export_orders.gs`](apps-script/export_orders.gs) (trong file có
+hướng dẫn 5 bước: thêm nhánh `export_orders` vào `doPost`, trỏ hàm đọc dữ
+liệu vào đúng Sheet đang dùng cho `lookup_by_tracking`, deploy version mới).
+Chưa lắp cũng không sao: webapp tự nhận biết server chưa hỗ trợ, hiện thông
+báo ở thanh đồng bộ và quay về tra cứu trực tiếp như trước.
+
 ## Cấu trúc
 ```
-index.html                  ← toàn bộ giao diện + logic quét/tra cứu
+index.html                  ← toàn bộ giao diện + logic quét/tra cứu/đồng bộ
 functions/api/lookup.js     ← proxy Cloudflare (POST /api/lookup)
+functions/api/sync.js       ← proxy Cloudflare đồng bộ hàng loạt (POST /api/sync)
+apps-script/export_orders.gs ← mẫu code Apps Script cho action export_orders
 wrangler.toml               ← cấu hình Pages (tuỳ chọn)
 ```

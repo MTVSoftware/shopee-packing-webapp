@@ -75,6 +75,15 @@
     <div id="statusLine" class="text-sm text-slate-500 min-h-[1.25rem]"></div>
   </section>
 
+  <!-- SYNC BAR: dữ liệu đơn đồng bộ về máy để tra cứu tức thì -->
+  <section class="bg-white rounded-2xl shadow px-4 py-3 flex items-center justify-between gap-3">
+    <div class="min-w-0">
+      <div class="font-bold text-slate-700 text-sm">⚡ Dữ liệu đơn trên máy</div>
+      <div id="syncStatus" class="text-xs text-slate-500 truncate">Chưa đồng bộ — đang tra cứu trực tiếp trên server</div>
+    </div>
+    <button id="btnSync" type="button" class="shrink-0 bg-slate-900 text-white text-sm font-bold px-3.5 py-2.5 rounded-xl active:scale-95 transition">🔄 Đồng bộ ngay</button>
+  </section>
+
   <!-- ALERT -->
   <div id="alertBox" class="hidden rounded-2xl p-4 font-bold text-center pop"></div>
 
@@ -213,12 +222,11 @@ function setCancelScreenBorder(active) {
 }
 
 /* ============ API ============ */
-async function lookup(tracking) {
-  const payload = { action:"lookup_by_tracking", version:"v1", token: cfg.token, tracking_number: tracking };
-  // 1) Proxy Cloudflare (functions/api/lookup.js) — không bị CORS, token giấu ở server nếu cấu hình env
+async function apiPost(proxyPath, payload) {
+  // 1) Proxy Cloudflare (functions/api/*.js) — không bị CORS, token giấu ở server nếu cấu hình env
   if (cfg.useProxy && location.protocol.startsWith("http")) {
     try {
-      const r = await fetch("/api/lookup", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(payload) });
+      const r = await fetch(proxyPath, { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(payload) });
       if (r.ok) return await r.json();
     } catch(e) { /* fallback direct */ }
   }
@@ -226,6 +234,164 @@ async function lookup(tracking) {
   //    ĐÃ TEST THẬT 01/12/2026: trả 200 + đúng JSON của mã mẫu.
   const r = await fetch(cfg.apiUrl, { method:"POST", headers:{ "Content-Type":"text/plain;charset=utf-8" }, body: JSON.stringify(payload) });
   return await r.json();
+}
+async function lookup(tracking) {
+  return apiPost("/api/lookup", { action:"lookup_by_tracking", version:"v1", token: cfg.token, tracking_number: tracking });
+}
+async function exportOrders(sinceIso) {
+  return apiPost("/api/sync", { action:"export_orders", version:"v1", token: cfg.token, since: sinceIso || "" });
+}
+
+/* ============ LOCAL ORDER CACHE (đồng bộ về máy — tra cứu tức thì) ============
+   Cơ chế đã chốt với Hoan (02/12/2026):
+   - Server là nguồn sự thật; bản sao trên máy chỉ là bộ nhớ đệm tăng tốc.
+   - Quét mã: tra trên máy trước (tức thì). KHÔNG thấy -> tự động tra trực tiếp
+     trên server như cũ, nên đơn mới chưa kịp đồng bộ không bao giờ bị bỏ sót.
+   - Tự đồng bộ bổ sung mỗi 3 phút + khi mở app + nút bấm tay; góc màn hình
+     luôn hiện thời điểm đồng bộ gần nhất.
+   - Dữ liệu trên máy cũ quá 3 phút: sau khi hiện kết quả từ máy, app lặng lẽ
+     kiểm tra lại trạng thái với server ở nền (bắt đơn vừa hủy). */
+const SYNC_INTERVAL_MS = 3 * 60 * 1000;
+const orderCache = new Map();       // tracking -> order (đúng shape 1 phần tử của data.orders khi lookup)
+let lastSyncAt = 0;                 // epoch ms
+let syncInFlight = false;
+let syncUnsupported = false;        // server chưa có action export_orders -> ngừng tự thử lại
+const revalidateAt = new Map();     // tracking -> epoch ms lần kiểm tra nền gần nhất
+
+/* Lưu trữ: ưu tiên IndexedDB, không có thì fallback localStorage */
+const idb = ("indexedDB" in window) ? new Promise(resolve => {
+  try {
+    const req = indexedDB.open("packing-db", 1);
+    req.onupgradeneeded = () => { req.result.createObjectStore("orders"); req.result.createObjectStore("meta"); };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => resolve(null);
+  } catch(e) { resolve(null); }
+}) : Promise.resolve(null);
+function idbTx(store, mode, fn) {
+  return idb.then(db => new Promise(resolve => {
+    if (!db) return resolve(undefined);
+    try {
+      const tx = db.transaction(store, mode);
+      const out = fn(tx.objectStore(store));
+      tx.oncomplete = () => resolve(out && out.result !== undefined ? out.result : undefined);
+      tx.onerror = () => resolve(undefined);
+    } catch(e) { resolve(undefined); }
+  }));
+}
+async function cacheLoad() {
+  const db = await idb;
+  if (db) {
+    const all = await new Promise(resolve => {
+      try {
+        const req = db.transaction("orders", "readonly").objectStore("orders").getAll();
+        const keysReq = db.transaction("orders", "readonly").objectStore("orders").getAllKeys();
+        let vals, keys, done = 0;
+        req.onsuccess = () => { vals = req.result; if (++done === 2) resolve([keys, vals]); };
+        keysReq.onsuccess = () => { keys = keysReq.result; if (++done === 2) resolve([keys, vals]); };
+        req.onerror = keysReq.onerror = () => resolve(null);
+      } catch(e) { resolve(null); }
+    });
+    if (all && all[0]) all[0].forEach((k, i) => orderCache.set(k, all[1][i]));
+    const meta = await idbTx("meta", "readonly", s => s.get("lastSyncAt"));
+    if (meta) lastSyncAt = +meta || 0;
+  } else {
+    try {
+      const raw = JSON.parse(localStorage.getItem("pack_orders_cache") || "{}");
+      Object.entries(raw).forEach(([k, v]) => orderCache.set(k, v));
+      lastSyncAt = +localStorage.getItem("pack_last_sync") || 0;
+    } catch(e) {}
+  }
+  renderSyncStatus();
+}
+async function cacheSave() {
+  const db = await idb;
+  if (db) {
+    await new Promise(resolve => {
+      try {
+        const tx = db.transaction(["orders", "meta"], "readwrite");
+        const os = tx.objectStore("orders");
+        os.clear();
+        orderCache.forEach((v, k) => os.put(v, k));
+        tx.objectStore("meta").put(lastSyncAt, "lastSyncAt");
+        tx.oncomplete = tx.onerror = () => resolve();
+      } catch(e) { resolve(); }
+    });
+  } else {
+    try {
+      localStorage.setItem("pack_orders_cache", JSON.stringify(Object.fromEntries(orderCache)));
+      localStorage.setItem("pack_last_sync", String(lastSyncAt));
+    } catch(e) { /* quá quota: vẫn còn bản trong RAM cho phiên này */ }
+  }
+}
+function cacheOrdersFromLookup(tracking, data) {
+  if (!data || !data.found || !data.orders || !data.orders.length) return;
+  // API lookup hiện trả 1 đơn cho 1 mã vận đơn; lưu phần tử đầu, giữ nguyên shape
+  orderCache.set(tracking, data.orders[0]);
+  cacheSave();
+}
+function renderSyncStatus(note) {
+  const el = $("syncStatus");
+  if (!el) return;
+  const base = lastSyncAt
+    ? `Đã đồng bộ lúc ${new Date(lastSyncAt).toLocaleTimeString("vi-VN")} • ${orderCache.size} đơn trên máy`
+    : "Chưa đồng bộ — đang tra cứu trực tiếp trên server";
+  el.textContent = note ? note : base;
+}
+async function syncOrders(manual) {
+  if (syncInFlight || (syncUnsupported && !manual)) return;
+  syncInFlight = true;
+  if (manual) renderSyncStatus("⏳ Đang đồng bộ với server…");
+  try {
+    const since = lastSyncAt ? new Date(lastSyncAt).toISOString() : "";
+    const resp = await exportOrders(since);
+    const list = resp && (resp.orders || resp.data);
+    if (!resp || resp.success === false || !Array.isArray(list)) {
+      syncUnsupported = true;
+      renderSyncStatus("Server chưa hỗ trợ đồng bộ hàng loạt (cần cập nhật Apps Script) — app vẫn tra cứu trực tiếp bình thường");
+      return;
+    }
+    if (resp.full) orderCache.clear();
+    let added = 0;
+    list.forEach(o => {
+      const t = String(o.tracking_number || o.tracking || "").trim().toUpperCase();
+      if (!t) return;
+      const { tracking_number, tracking, ...order } = o;
+      orderCache.set(t, order);
+      added++;
+    });
+    lastSyncAt = Date.now();
+    syncUnsupported = false;
+    await cacheSave();
+    renderSyncStatus();
+    if (manual) $("statusLine").textContent = `✔️ Đã đồng bộ ${added} đơn lúc ${new Date(lastSyncAt).toLocaleTimeString("vi-VN")}`;
+  } catch(e) {
+    renderSyncStatus(lastSyncAt ? `⚠️ Đồng bộ lỗi (${e.message}) — đang dùng dữ liệu lúc ${new Date(lastSyncAt).toLocaleTimeString("vi-VN")}` : "⚠️ Đồng bộ lỗi — đang tra cứu trực tiếp trên server");
+  } finally { syncInFlight = false; }
+}
+$("btnSync").onclick = () => { unlockAudio(); syncOrders(true); };
+
+/* Kiểm tra nền: dữ liệu máy đã cũ -> đối chiếu trạng thái mới nhất với server.
+   Chỉ render lại khi trạng thái thật sự thay đổi (ví dụ đơn vừa bị hủy). */
+async function revalidateInBackground(tracking) {
+  const now = Date.now();
+  if (now - lastSyncAt <= SYNC_INTERVAL_MS) return;
+  if (revalidateAt.get(tracking) && now - revalidateAt.get(tracking) < 30000) return;
+  revalidateAt.set(tracking, now);
+  syncOrders(false); // tiện thể làm mới toàn bộ dữ liệu cho các lần quét sau
+  try {
+    const fresh = await lookup(tracking);
+    if (!fresh || !fresh.found || !fresh.orders || !fresh.orders.length) return;
+    const oldOrder = orderCache.get(tracking);
+    cacheOrdersFromLookup(tracking, fresh);
+    const changed = !oldOrder
+      || String(oldOrder.order_status || "") !== String(fresh.orders[0].order_status || "")
+      || String(oldOrder.system_status || "") !== String(fresh.orders[0].system_status || "");
+    if (changed && current && current.tracking === tracking) {
+      current = { tracking, data: fresh };
+      render(fresh, tracking);
+      $("statusLine").textContent = "🔄 Đã cập nhật trạng thái mới nhất từ server lúc " + new Date().toLocaleTimeString("vi-VN");
+    }
+  } catch(e) { /* nền: lỗi thì giữ nguyên kết quả từ máy */ }
 }
 
 /* ============ RENDER ============ */
@@ -432,13 +598,27 @@ async function doLookup(){
   if (!tracking) return;
   stopCancelAlert();
   $("trackingInput").value = tracking;
-  $("statusLine").textContent = "⏳ Đang tra cứu " + tracking + " …";
   $("btnLookup").disabled = true;
   try {
+    // Lớp 1: tra trên máy trước — tức thì, không chờ mạng
+    const localOrder = orderCache.get(tracking);
+    if (localOrder) {
+      const data = { success: true, found: true, orders: [localOrder] };
+      current = { tracking, data };
+      render(data, tracking);
+      $("statusLine").textContent = lastSyncAt
+        ? "⚡ Hiện từ dữ liệu trên máy (đồng bộ lúc " + new Date(lastSyncAt).toLocaleTimeString("vi-VN") + ")"
+        : "⚡ Hiện từ dữ liệu trên máy";
+      revalidateInBackground(tracking); // dữ liệu cũ -> đối chiếu server ở nền
+      return;
+    }
+    // Lớp 2: máy chưa có -> tra trực tiếp trên server như cũ (đơn mới chưa kịp đồng bộ không bị sót)
+    $("statusLine").textContent = "⏳ Máy chưa có đơn này — đang tra trực tiếp trên server " + tracking + " …";
     const data = await lookup(tracking);
     current = { tracking, data };
     render(data, tracking);
-    $("statusLine").textContent = data.found ? "✔️ Xong lúc " + new Date().toLocaleTimeString("vi-VN") : "";
+    if (data.found) cacheOrdersFromLookup(tracking, data);
+    $("statusLine").textContent = data.found ? "🌐 Vừa tra trực tiếp trên server lúc " + new Date().toLocaleTimeString("vi-VN") : "";
   } catch(e) {
     showAlert("⚠️ LỖI KẾT NỐI API<br><span class='text-sm font-normal'>Kiểm tra mạng / Apps Script URL / token, rồi quét lại. (" + e.message + ")</span>", "bg-red-100 text-red-800 border-2 border-red-400");
     errSound();
@@ -512,6 +692,15 @@ async function stopScan(){ if (scanner && scanning) { try{ await scanner.stop();
 $("btnStopScan").onclick = stopScan;
 
 renderPackedList();
+
+/* ============ KHỞI TẠO ĐỒNG BỘ ============ */
+cacheLoad().then(() => {
+  syncOrders(false); // đồng bộ ngay khi mở app
+  setInterval(() => { if (document.visibilityState === "visible") syncOrders(false); }, SYNC_INTERVAL_MS);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && Date.now() - lastSyncAt > SYNC_INTERVAL_MS) syncOrders(false);
+  });
+});
 
 /* ============ PWA / GHIM RA MÀN HÌNH ============ */
 (() => {
