@@ -24,9 +24,27 @@
   .blink{animation:blink 1s infinite}
   @keyframes cancelEdgePulse{0%,100%{opacity:1}50%{opacity:.28}}
   .cancel-edge-flash{animation:cancelEdgePulse .75s ease-in-out infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .spinner{width:52px;height:52px;border-radius:9999px;border:5px solid rgba(255,255,255,.35);border-top-color:#fff;animation:spin .8s linear infinite}
+  @keyframes splashPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.07)}}
+  .splash-logo{animation:splashPulse 1.6s ease-in-out infinite}
+  #splash{transition:opacity .35s ease}
 </style>
 </head>
 <body class="bg-slate-100 min-h-screen pb-24">
+
+<!-- SPLASH: tải đơn về máy xong mới vào giao diện chính -->
+<div id="splash" class="fixed inset-0 z-[100] bg-[#ee4d2d] text-white flex flex-col items-center justify-center gap-4 px-6 text-center">
+  <div class="splash-logo text-6xl">📦</div>
+  <div>
+    <div class="font-black text-2xl leading-tight">Đóng Gói Shopee</div>
+    <div class="text-white/85 text-sm mt-1">Quét mã vận đơn → hiện đúng món cần lấy</div>
+  </div>
+  <div class="spinner"></div>
+  <div id="splashStatus" class="font-bold text-base">Đang tải đơn về máy…</div>
+  <div class="text-white/75 text-xs max-w-xs">Đang đồng bộ dữ liệu đơn hàng để quét là hiện ngay, không phải chờ server từng đơn.</div>
+  <button id="btnSkipSplash" type="button" class="hidden mt-1 bg-white/15 hover:bg-white/25 border border-white/40 text-white text-sm font-bold px-4 py-2 rounded-xl active:scale-95 transition">Vào app ngay (đồng bộ tiếp ở nền)</button>
+</div>
 
 <!-- HEADER -->
 <header class="bg-[#ee4d2d] text-white sticky top-0 z-40 shadow">
@@ -37,6 +55,10 @@
     </div>
     <div class="flex items-center gap-3 shrink-0">
       <button id="btnInstall" type="button" class="hidden bg-white/15 hover:bg-white/25 border border-white/30 text-white text-xs font-bold px-2.5 py-1.5 rounded-xl active:scale-95 transition">📲 Ghim app</button>
+      <div class="text-right text-xs">
+        <div>🕐 Chờ lấy hàng</div>
+        <div id="statAwaiting" class="text-2xl font-black leading-none">–</div>
+      </div>
       <div class="text-right text-xs">
         <div>Đã đóng hôm nay</div>
         <div id="statPacked" class="text-2xl font-black leading-none">0</div>
@@ -75,6 +97,15 @@
     <div id="statusLine" class="text-sm text-slate-500 min-h-[1.25rem]"></div>
   </section>
 
+  <!-- SYNC BAR: dữ liệu đơn đồng bộ về máy để tra cứu tức thì -->
+  <section class="bg-white rounded-2xl shadow px-4 py-3 flex items-center justify-between gap-3">
+    <div class="min-w-0">
+      <div class="font-bold text-slate-700 text-sm">⚡ Dữ liệu đơn trên máy</div>
+      <div id="syncStatus" class="text-xs text-slate-500 truncate">Chưa đồng bộ — đang tra cứu trực tiếp trên server</div>
+    </div>
+    <button id="btnSync" type="button" class="shrink-0 bg-slate-900 text-white text-sm font-bold px-3.5 py-2.5 rounded-xl active:scale-95 transition">🔄 Đồng bộ ngay</button>
+  </section>
+
   <!-- ALERT -->
   <div id="alertBox" class="hidden rounded-2xl p-4 font-bold text-center pop"></div>
 
@@ -109,6 +140,8 @@
       <label class="block">Token<input id="cfgToken" type="password" autocomplete="off" class="w-full border rounded-lg px-2 py-2 font-mono text-xs"></label>
       <label class="flex items-center gap-2"><input id="cfgProxy" type="checkbox" class="w-4 h-4"> Dùng proxy Cloudflare <span class="font-mono text-xs">/api/lookup</span> (khuyên bật khi đã deploy — tránh lỗi CORS của Google)</label>
       <button id="btnSaveCfg" class="bg-slate-900 text-white font-bold px-4 py-2 rounded-lg">Lưu cài đặt</button>
+      <button id="btnTestVoice" type="button" class="bg-red-600 text-white font-bold px-4 py-2 rounded-lg ml-2">🔊 Test giọng cảnh báo đơn hủy</button>
+      <p class="text-xs text-slate-500">Bấm nút test để kiểm tra loa/giọng đọc trên máy này: đạt là nghe còi + giọng đọc "Cảnh báo, đơn hàng đã hủy…" 2 lần. Không nghe tiếng: kiểm tra âm lượng media của máy và bảo đảm máy có Google TTS (Cài đặt máy → Văn bản thành giọng nói).</p>
       <p class="text-xs text-slate-500">Lưu ý: token để trong web tĩnh thì ai mở web cũng xem được mã nguồn. Chỉ nên dùng nội bộ / đặt Cloudflare Access bảo vệ trang nếu đưa ra ngoài.</p>
     </div>
   </details>
@@ -128,6 +161,7 @@ $("btnSaveCfg").onclick = () => {
   cfg.apiUrl = $("cfgUrl").value.trim(); cfg.token = $("cfgToken").value.trim(); cfg.useProxy = $("cfgProxy").checked;
   localStorage.setItem("pack_cfg", JSON.stringify(cfg)); alert("Đã lưu cài đặt");
 };
+$("btnTestVoice").onclick = () => { unlockAudio(); cancelSound(null); };
 
 /* ============ STATE (local, theo máy đóng gói) ============ */
 const dayKeyOf = (iso) => { if (!iso) return ""; const d = new Date(iso); if (isNaN(d)) return String(iso).slice(0,10); return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0"); };
@@ -138,11 +172,36 @@ const saveState = () => { localStorage.setItem("pack_packed", JSON.stringify(pac
 
 /* ============ SOUND / VIBRATE / SCREEN ALERT ============ */
 let AC, cancelAudioTimers = [];
+/* TTS: danh sách giọng đọc nạp BẤT ĐỒNG BỘ trên Android — phải nạp sẵn từ
+   lúc mở app và cập nhật khi voiceschanged, không chờ tới lúc cảnh báo mới
+   gọi getVoices() (lúc đó thường vẫn rỗng -> mất giọng cảnh báo). */
+let ttsVoices = [];
+function refreshVoices() {
+  try { if ("speechSynthesis" in window) ttsVoices = window.speechSynthesis.getVoices() || []; } catch(e) {}
+}
+refreshVoices();
+try { if ("speechSynthesis" in window && window.speechSynthesis.addEventListener) window.speechSynthesis.addEventListener("voiceschanged", refreshVoices); } catch(e) {}
+let ttsPrimed = false;
+function primeTTS() {
+  // Mồi TTS trong cử chỉ chạm đầu tiên của người dùng: nhiều máy Android
+  // chặn speak() nếu trước đó chưa từng được gọi từ một cử chỉ chạm.
+  if (ttsPrimed) return;
+  ttsPrimed = true;
+  try {
+    if ("speechSynthesis" in window) {
+      const u = new SpeechSynthesisUtterance(" ");
+      u.volume = 0;
+      window.speechSynthesis.speak(u);
+      refreshVoices();
+    }
+  } catch(e) {}
+}
 const unlockAudio = () => {
   try {
     AC = AC || new (window.AudioContext || window.webkitAudioContext)();
     if (AC.state === "suspended") AC.resume();
   } catch(e) {}
+  primeTTS();
 };
 const beep = (f=880, d=120, type="sine", vol=.25) => {
   try {
@@ -178,19 +237,27 @@ function cancelSound(parcel) {
   });
   navigator.vibrate && navigator.vibrate([250, 100, 250, 100, 400]);
 
-  // Đọc giọng Việt nếu thiết bị có sẵn voice tiếng Việt
+  // Giọng cảnh báo: LUÔN thử đọc, kể cả khi máy không liệt kê giọng Việt.
+  // - Có giọng vi trong danh sách đã nạp sẵn: dùng giọng đó.
+  // - Không có: vẫn tạo utterance với lang="vi-VN" và giọng mặc định —
+  //   Google TTS trên Android tự phân giải theo ngôn ngữ. (Bản cũ: không
+  //   tìm thấy giọng vi là bỏ qua luôn -> điện thoại không có giọng cảnh báo.)
+  // Đọc 2 lần liên tiếp cho dễ nghe giữa xưởng ồn.
   try {
-    if ("speechSynthesis" in window) {
-      const voices = window.speechSynthesis.getVoices();
-      const viVoice = voices.find(v => /^vi\b/i.test(v.lang));
-      if (viVoice) {
-        const msg = parcel
-          ? `Cảnh báo, đơn hàng đã hủy, đã đóng ở kiện số ${parcel}`
-          : "Cảnh báo, đơn hàng đã hủy, không đóng gói";
+    if ("speechSynthesis" in window && "SpeechSynthesisUtterance" in window) {
+      refreshVoices();
+      const viVoice = ttsVoices.find(v => /^vi\b/i.test(v.lang || ""));
+      const msg = parcel
+        ? `Cảnh báo, đơn hàng đã hủy, đã đóng ở kiện số ${parcel}`
+        : "Cảnh báo, đơn hàng đã hủy, không đóng gói";
+      const speakOnce = () => {
         const u = new SpeechSynthesisUtterance(msg);
-        u.voice = viVoice; u.lang = viVoice.lang; u.rate = 1.05; u.volume = 1;
-        cancelAudioTimers.push(setTimeout(() => window.speechSynthesis.speak(u), 1300));
-      }
+        if (viVoice) { u.voice = viVoice; u.lang = viVoice.lang; }
+        else { u.lang = "vi-VN"; }
+        u.rate = 1.05; u.volume = 1;
+        window.speechSynthesis.speak(u);
+      };
+      cancelAudioTimers.push(setTimeout(() => { speakOnce(); speakOnce(); }, 1300));
     }
   } catch(e) {}
 }
@@ -213,12 +280,11 @@ function setCancelScreenBorder(active) {
 }
 
 /* ============ API ============ */
-async function lookup(tracking) {
-  const payload = { action:"lookup_by_tracking", version:"v1", token: cfg.token, tracking_number: tracking };
-  // 1) Proxy Cloudflare (functions/api/lookup.js) — không bị CORS, token giấu ở server nếu cấu hình env
+async function apiPost(proxyPath, payload) {
+  // 1) Proxy Cloudflare (functions/api/*.js) — không bị CORS, token giấu ở server nếu cấu hình env
   if (cfg.useProxy && location.protocol.startsWith("http")) {
     try {
-      const r = await fetch("/api/lookup", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(payload) });
+      const r = await fetch(proxyPath, { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(payload) });
       if (r.ok) return await r.json();
     } catch(e) { /* fallback direct */ }
   }
@@ -227,10 +293,188 @@ async function lookup(tracking) {
   const r = await fetch(cfg.apiUrl, { method:"POST", headers:{ "Content-Type":"text/plain;charset=utf-8" }, body: JSON.stringify(payload) });
   return await r.json();
 }
+async function lookup(tracking) {
+  return apiPost("/api/lookup", { action:"lookup_by_tracking", version:"v1", token: cfg.token, tracking_number: tracking });
+}
+async function exportOrders(sinceIso) {
+  return apiPost("/api/sync", { action:"export_orders", version:"v1", token: cfg.token, since: sinceIso || "" });
+}
+
+/* ============ LOCAL ORDER CACHE (đồng bộ về máy — tra cứu tức thì) ============
+   Cơ chế đã chốt với Hoan (02/12/2026):
+   - Server là nguồn sự thật; bản sao trên máy chỉ là bộ nhớ đệm tăng tốc.
+   - Quét mã: tra trên máy trước (tức thì). KHÔNG thấy -> tự động tra trực tiếp
+     trên server như cũ, nên đơn mới chưa kịp đồng bộ không bao giờ bị bỏ sót.
+   - Tự đồng bộ bổ sung mỗi 3 phút + khi mở app + nút bấm tay; góc màn hình
+     luôn hiện thời điểm đồng bộ gần nhất.
+   - Dữ liệu trên máy cũ quá 3 phút: sau khi hiện kết quả từ máy, app lặng lẽ
+     kiểm tra lại trạng thái với server ở nền (bắt đơn vừa hủy). */
+const SYNC_INTERVAL_MS = 3 * 60 * 1000;
+const orderCache = new Map();       // tracking -> order (đúng shape 1 phần tử của data.orders khi lookup)
+let lastSyncAt = 0;                 // epoch ms
+let syncInFlight = false;
+let syncUnsupported = false;        // server chưa có action export_orders -> ngừng tự thử lại
+const revalidateAt = new Map();     // tracking -> epoch ms lần kiểm tra nền gần nhất
+
+/* Lưu trữ: ưu tiên IndexedDB, không có thì fallback localStorage */
+const idb = ("indexedDB" in window) ? new Promise(resolve => {
+  try {
+    const req = indexedDB.open("packing-db", 1);
+    req.onupgradeneeded = () => { req.result.createObjectStore("orders"); req.result.createObjectStore("meta"); };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => resolve(null);
+  } catch(e) { resolve(null); }
+}) : Promise.resolve(null);
+function idbTx(store, mode, fn) {
+  return idb.then(db => new Promise(resolve => {
+    if (!db) return resolve(undefined);
+    try {
+      const tx = db.transaction(store, mode);
+      const out = fn(tx.objectStore(store));
+      tx.oncomplete = () => resolve(out && out.result !== undefined ? out.result : undefined);
+      tx.onerror = () => resolve(undefined);
+    } catch(e) { resolve(undefined); }
+  }));
+}
+async function cacheLoad() {
+  const db = await idb;
+  if (db) {
+    const all = await new Promise(resolve => {
+      try {
+        const req = db.transaction("orders", "readonly").objectStore("orders").getAll();
+        const keysReq = db.transaction("orders", "readonly").objectStore("orders").getAllKeys();
+        let vals, keys, done = 0;
+        req.onsuccess = () => { vals = req.result; if (++done === 2) resolve([keys, vals]); };
+        keysReq.onsuccess = () => { keys = keysReq.result; if (++done === 2) resolve([keys, vals]); };
+        req.onerror = keysReq.onerror = () => resolve(null);
+      } catch(e) { resolve(null); }
+    });
+    if (all && all[0]) all[0].forEach((k, i) => orderCache.set(k, all[1][i]));
+    const meta = await idbTx("meta", "readonly", s => s.get("lastSyncAt"));
+    if (meta) lastSyncAt = +meta || 0;
+  } else {
+    try {
+      const raw = JSON.parse(localStorage.getItem("pack_orders_cache") || "{}");
+      Object.entries(raw).forEach(([k, v]) => orderCache.set(k, v));
+      lastSyncAt = +localStorage.getItem("pack_last_sync") || 0;
+    } catch(e) {}
+  }
+  renderSyncStatus();
+}
+async function cacheSave() {
+  const db = await idb;
+  if (db) {
+    await new Promise(resolve => {
+      try {
+        const tx = db.transaction(["orders", "meta"], "readwrite");
+        const os = tx.objectStore("orders");
+        os.clear();
+        orderCache.forEach((v, k) => os.put(v, k));
+        tx.objectStore("meta").put(lastSyncAt, "lastSyncAt");
+        tx.oncomplete = tx.onerror = () => resolve();
+      } catch(e) { resolve(); }
+    });
+  } else {
+    try {
+      localStorage.setItem("pack_orders_cache", JSON.stringify(Object.fromEntries(orderCache)));
+      localStorage.setItem("pack_last_sync", String(lastSyncAt));
+    } catch(e) { /* quá quota: vẫn còn bản trong RAM cho phiên này */ }
+  }
+}
+function cacheOrdersFromLookup(tracking, data) {
+  if (!data || !data.found || !data.orders || !data.orders.length) return;
+  // API lookup hiện trả 1 đơn cho 1 mã vận đơn; lưu phần tử đầu, giữ nguyên shape
+  orderCache.set(tracking, data.orders[0]);
+  cacheSave();
+}
+function renderSyncStatus(note) {
+  const el = $("syncStatus");
+  if (el) {
+    const base = lastSyncAt
+      ? `Đã đồng bộ lúc ${new Date(lastSyncAt).toLocaleTimeString("vi-VN")} • ${orderCache.size} đơn trên máy`
+      : "Chưa đồng bộ — đang tra cứu trực tiếp trên server";
+    el.textContent = note ? note : base;
+  }
+  renderAwaitingPickup();
+}
+
+/* Số đơn "Chờ lấy hàng" — đếm từ dữ liệu đã đồng bộ trên máy, hiện ở header */
+function renderAwaitingPickup() {
+  const el = $("statAwaiting");
+  if (!el) return;
+  if (!orderCache.size) { el.textContent = "–"; return; }
+  let n = 0;
+  orderCache.forEach(o => { if (/chờ lấy hàng/i.test(o.order_status || "")) n++; });
+  el.textContent = n;
+}
+async function syncOrders(manual) {
+  if (syncInFlight || (syncUnsupported && !manual)) return;
+  syncInFlight = true;
+  if (manual) renderSyncStatus("⏳ Đang đồng bộ với server…");
+  try {
+    const since = lastSyncAt ? new Date(lastSyncAt).toISOString() : "";
+    const resp = await exportOrders(since);
+    const list = resp && (resp.orders || resp.data);
+    if (!resp || resp.success === false || !Array.isArray(list)) {
+      syncUnsupported = true;
+      renderSyncStatus("Server chưa hỗ trợ đồng bộ hàng loạt (cần cập nhật Apps Script) — app vẫn tra cứu trực tiếp bình thường");
+      return;
+    }
+    if (resp.full) orderCache.clear();
+    let added = 0;
+    list.forEach(o => {
+      const t = String(o.tracking_number || o.tracking || "").trim().toUpperCase();
+      if (!t) return;
+      const { tracking_number, tracking, ...order } = o;
+      orderCache.set(t, order);
+      added++;
+    });
+    lastSyncAt = Date.now();
+    syncUnsupported = false;
+    await cacheSave();
+    renderSyncStatus();
+    if (manual) $("statusLine").textContent = `✔️ Đã đồng bộ ${added} đơn lúc ${new Date(lastSyncAt).toLocaleTimeString("vi-VN")}`;
+  } catch(e) {
+    renderSyncStatus(lastSyncAt ? `⚠️ Đồng bộ lỗi (${e.message}) — đang dùng dữ liệu lúc ${new Date(lastSyncAt).toLocaleTimeString("vi-VN")}` : "⚠️ Đồng bộ lỗi — đang tra cứu trực tiếp trên server");
+  } finally { syncInFlight = false; }
+}
+$("btnSync").onclick = () => { unlockAudio(); syncOrders(true); };
+
+/* Kiểm tra nền: dữ liệu máy đã cũ -> đối chiếu trạng thái mới nhất với server.
+   Chỉ render lại khi trạng thái thật sự thay đổi (ví dụ đơn vừa bị hủy). */
+async function revalidateInBackground(tracking) {
+  const now = Date.now();
+  if (now - lastSyncAt <= SYNC_INTERVAL_MS) return;
+  if (revalidateAt.get(tracking) && now - revalidateAt.get(tracking) < 30000) return;
+  revalidateAt.set(tracking, now);
+  syncOrders(false); // tiện thể làm mới toàn bộ dữ liệu cho các lần quét sau
+  try {
+    const fresh = await lookup(tracking);
+    if (!fresh || !fresh.found || !fresh.orders || !fresh.orders.length) return;
+    const oldOrder = orderCache.get(tracking);
+    cacheOrdersFromLookup(tracking, fresh);
+    const changed = !oldOrder
+      || String(oldOrder.order_status || "") !== String(fresh.orders[0].order_status || "")
+      || String(oldOrder.system_status || "") !== String(fresh.orders[0].system_status || "");
+    if (changed && current && current.tracking === tracking) {
+      current = { tracking, data: fresh };
+      render(fresh, tracking);
+      $("statusLine").textContent = "🔄 Đã cập nhật trạng thái mới nhất từ server lúc " + new Date().toLocaleTimeString("vi-VN");
+    }
+  } catch(e) { /* nền: lỗi thì giữ nguyên kết quả từ máy */ }
+}
 
 /* ============ RENDER ============ */
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+}
+
+/* Giá nhập: API trả cost_price_text (chuỗi sẵn) hoặc cost_price (số) thì hiện,
+   không có dữ liệu giá nhập thì ẩn hẳn dòng này (không bịa số). */
+function costText(pr) {
+  if (pr.cost_price_text) return String(pr.cost_price_text);
+  if (pr.cost_price != null && pr.cost_price !== "" && isFinite(+pr.cost_price)) return (+pr.cost_price).toLocaleString("vi-VN") + "đ";
+  return "";
 }
 
 function getSystemStatusMeta(rawStatus) {
@@ -339,16 +583,18 @@ function render(data, tracking){
                   <div class="text-[11px] font-bold uppercase tracking-wide text-slate-500">Phân loại sản phẩm</div>
                   <div class="font-bold text-sm sm:text-base text-slate-900 break-words">${esc(pr.sku_or_variation||"—")}</div>
                 </div>
-                <div class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
-                  <div class="text-[11px] font-bold uppercase tracking-wide text-slate-500">SKU</div>
-                  <div class="font-mono font-bold text-sm sm:text-base text-slate-900 break-all">${esc(pr.product_sku||"—")}</div>
-                </div>
+                ${costText(pr) ? `
+                <div class="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+                  <div class="text-[11px] font-bold uppercase tracking-wide text-emerald-700">Giá nhập</div>
+                  <div class="font-extrabold text-base sm:text-lg text-emerald-800">${esc(costText(pr))}</div>
+                </div>` : ""}
               </div>
               <div class="w-24 sm:w-28 shrink-0 bg-orange-50 border-2 border-[#ee4d2d]/30 rounded-xl flex flex-col items-center justify-center px-2 py-2 text-center">
                 <div class="text-[11px] font-extrabold uppercase tracking-wide text-slate-600">Số lượng</div>
                 <div class="qty text-[#ee4d2d] mt-1">×${esc(pr.quantity ?? 0)}</div>
               </div>
             </div>
+            <div class="text-xs text-slate-400 font-mono break-all">SKU: ${esc(pr.product_sku||"—")}</div>
           </div>
         </div>`).join("")}
       <div class="p-3.5 sm:p-4 bg-slate-50 border-t border-slate-200 grid grid-cols-2 gap-2.5 text-sm">
@@ -432,13 +678,27 @@ async function doLookup(){
   if (!tracking) return;
   stopCancelAlert();
   $("trackingInput").value = tracking;
-  $("statusLine").textContent = "⏳ Đang tra cứu " + tracking + " …";
   $("btnLookup").disabled = true;
   try {
+    // Lớp 1: tra trên máy trước — tức thì, không chờ mạng
+    const localOrder = orderCache.get(tracking);
+    if (localOrder) {
+      const data = { success: true, found: true, orders: [localOrder] };
+      current = { tracking, data };
+      render(data, tracking);
+      $("statusLine").textContent = lastSyncAt
+        ? "⚡ Hiện từ dữ liệu trên máy (đồng bộ lúc " + new Date(lastSyncAt).toLocaleTimeString("vi-VN") + ")"
+        : "⚡ Hiện từ dữ liệu trên máy";
+      revalidateInBackground(tracking); // dữ liệu cũ -> đối chiếu server ở nền
+      return;
+    }
+    // Lớp 2: máy chưa có -> tra trực tiếp trên server như cũ (đơn mới chưa kịp đồng bộ không bị sót)
+    $("statusLine").textContent = "⏳ Máy chưa có đơn này — đang tra trực tiếp trên server " + tracking + " …";
     const data = await lookup(tracking);
     current = { tracking, data };
     render(data, tracking);
-    $("statusLine").textContent = data.found ? "✔️ Xong lúc " + new Date().toLocaleTimeString("vi-VN") : "";
+    if (data.found) cacheOrdersFromLookup(tracking, data);
+    $("statusLine").textContent = data.found ? "🌐 Vừa tra trực tiếp trên server lúc " + new Date().toLocaleTimeString("vi-VN") : "";
   } catch(e) {
     showAlert("⚠️ LỖI KẾT NỐI API<br><span class='text-sm font-normal'>Kiểm tra mạng / Apps Script URL / token, rồi quét lại. (" + e.message + ")</span>", "bg-red-100 text-red-800 border-2 border-red-400");
     errSound();
@@ -512,6 +772,43 @@ async function stopScan(){ if (scanner && scanning) { try{ await scanner.stop();
 $("btnStopScan").onclick = stopScan;
 
 renderPackedList();
+
+/* ============ KHỞI TẠO + SPLASH ============
+   Vào app là hiện màn hình tải trước: tải đơn về máy xong mới vào giao diện
+   chính, tránh cảnh vừa vào đã thấy "chưa đồng bộ / tra trực tiếp server".
+   - Máy đã có dữ liệu từ lần trước: splash chỉ thoáng qua (~0,7s) trong lúc
+     làm mới dữ liệu ở nền.
+   - Lần đầu (máy trống): chờ đồng bộ xong mới vào; quá 5 giây thì hiện nút
+     "Vào app ngay" để không ai bị kẹt ở màn hình chờ khi server chậm. */
+let splashHidden = false;
+function setSplashStatus(t) { const el = $("splashStatus"); if (el && !splashHidden) el.textContent = t; }
+function hideSplash() {
+  if (splashHidden) return;
+  splashHidden = true;
+  const s = $("splash");
+  if (s) { s.classList.add("opacity-0", "pointer-events-none"); setTimeout(() => s.remove(), 400); }
+}
+$("btnSkipSplash").onclick = () => hideSplash();
+
+(async function initApp() {
+  await cacheLoad();
+  renderAwaitingPickup();
+  setInterval(() => { if (document.visibilityState === "visible") syncOrders(false); }, SYNC_INTERVAL_MS);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && Date.now() - lastSyncAt > SYNC_INTERVAL_MS) syncOrders(false);
+  });
+  if (orderCache.size > 0) {
+    setSplashStatus(`Đã có ${orderCache.size} đơn trên máy — đang làm mới dữ liệu…`);
+    syncOrders(false); // làm mới ở nền, không chặn vào app
+    setTimeout(hideSplash, 700);
+  } else {
+    setSplashStatus("Đang tải đơn về máy lần đầu…");
+    setTimeout(() => { const b = $("btnSkipSplash"); if (b && !splashHidden) b.classList.remove("hidden"); }, 5000);
+    await syncOrders(false);
+    if (orderCache.size > 0) setSplashStatus(`✔️ Đã tải ${orderCache.size} đơn — vào app!`);
+    hideSplash();
+  }
+})();
 
 /* ============ PWA / GHIM RA MÀN HÌNH ============ */
 (() => {
