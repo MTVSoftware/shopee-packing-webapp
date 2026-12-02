@@ -140,6 +140,8 @@
       <label class="block">Token<input id="cfgToken" type="password" autocomplete="off" class="w-full border rounded-lg px-2 py-2 font-mono text-xs"></label>
       <label class="flex items-center gap-2"><input id="cfgProxy" type="checkbox" class="w-4 h-4"> Dùng proxy Cloudflare <span class="font-mono text-xs">/api/lookup</span> (khuyên bật khi đã deploy — tránh lỗi CORS của Google)</label>
       <button id="btnSaveCfg" class="bg-slate-900 text-white font-bold px-4 py-2 rounded-lg">Lưu cài đặt</button>
+      <button id="btnTestVoice" type="button" class="bg-red-600 text-white font-bold px-4 py-2 rounded-lg ml-2">🔊 Test giọng cảnh báo đơn hủy</button>
+      <p class="text-xs text-slate-500">Bấm nút test để kiểm tra loa/giọng đọc trên máy này: đạt là nghe còi + giọng đọc "Cảnh báo, đơn hàng đã hủy…" 2 lần. Không nghe tiếng: kiểm tra âm lượng media của máy và bảo đảm máy có Google TTS (Cài đặt máy → Văn bản thành giọng nói).</p>
       <p class="text-xs text-slate-500">Lưu ý: token để trong web tĩnh thì ai mở web cũng xem được mã nguồn. Chỉ nên dùng nội bộ / đặt Cloudflare Access bảo vệ trang nếu đưa ra ngoài.</p>
     </div>
   </details>
@@ -159,6 +161,7 @@ $("btnSaveCfg").onclick = () => {
   cfg.apiUrl = $("cfgUrl").value.trim(); cfg.token = $("cfgToken").value.trim(); cfg.useProxy = $("cfgProxy").checked;
   localStorage.setItem("pack_cfg", JSON.stringify(cfg)); alert("Đã lưu cài đặt");
 };
+$("btnTestVoice").onclick = () => { unlockAudio(); cancelSound(null); };
 
 /* ============ STATE (local, theo máy đóng gói) ============ */
 const dayKeyOf = (iso) => { if (!iso) return ""; const d = new Date(iso); if (isNaN(d)) return String(iso).slice(0,10); return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0"); };
@@ -169,11 +172,36 @@ const saveState = () => { localStorage.setItem("pack_packed", JSON.stringify(pac
 
 /* ============ SOUND / VIBRATE / SCREEN ALERT ============ */
 let AC, cancelAudioTimers = [];
+/* TTS: danh sách giọng đọc nạp BẤT ĐỒNG BỘ trên Android — phải nạp sẵn từ
+   lúc mở app và cập nhật khi voiceschanged, không chờ tới lúc cảnh báo mới
+   gọi getVoices() (lúc đó thường vẫn rỗng -> mất giọng cảnh báo). */
+let ttsVoices = [];
+function refreshVoices() {
+  try { if ("speechSynthesis" in window) ttsVoices = window.speechSynthesis.getVoices() || []; } catch(e) {}
+}
+refreshVoices();
+try { if ("speechSynthesis" in window && window.speechSynthesis.addEventListener) window.speechSynthesis.addEventListener("voiceschanged", refreshVoices); } catch(e) {}
+let ttsPrimed = false;
+function primeTTS() {
+  // Mồi TTS trong cử chỉ chạm đầu tiên của người dùng: nhiều máy Android
+  // chặn speak() nếu trước đó chưa từng được gọi từ một cử chỉ chạm.
+  if (ttsPrimed) return;
+  ttsPrimed = true;
+  try {
+    if ("speechSynthesis" in window) {
+      const u = new SpeechSynthesisUtterance(" ");
+      u.volume = 0;
+      window.speechSynthesis.speak(u);
+      refreshVoices();
+    }
+  } catch(e) {}
+}
 const unlockAudio = () => {
   try {
     AC = AC || new (window.AudioContext || window.webkitAudioContext)();
     if (AC.state === "suspended") AC.resume();
   } catch(e) {}
+  primeTTS();
 };
 const beep = (f=880, d=120, type="sine", vol=.25) => {
   try {
@@ -209,19 +237,27 @@ function cancelSound(parcel) {
   });
   navigator.vibrate && navigator.vibrate([250, 100, 250, 100, 400]);
 
-  // Đọc giọng Việt nếu thiết bị có sẵn voice tiếng Việt
+  // Giọng cảnh báo: LUÔN thử đọc, kể cả khi máy không liệt kê giọng Việt.
+  // - Có giọng vi trong danh sách đã nạp sẵn: dùng giọng đó.
+  // - Không có: vẫn tạo utterance với lang="vi-VN" và giọng mặc định —
+  //   Google TTS trên Android tự phân giải theo ngôn ngữ. (Bản cũ: không
+  //   tìm thấy giọng vi là bỏ qua luôn -> điện thoại không có giọng cảnh báo.)
+  // Đọc 2 lần liên tiếp cho dễ nghe giữa xưởng ồn.
   try {
-    if ("speechSynthesis" in window) {
-      const voices = window.speechSynthesis.getVoices();
-      const viVoice = voices.find(v => /^vi\b/i.test(v.lang));
-      if (viVoice) {
-        const msg = parcel
-          ? `Cảnh báo, đơn hàng đã hủy, đã đóng ở kiện số ${parcel}`
-          : "Cảnh báo, đơn hàng đã hủy, không đóng gói";
+    if ("speechSynthesis" in window && "SpeechSynthesisUtterance" in window) {
+      refreshVoices();
+      const viVoice = ttsVoices.find(v => /^vi\b/i.test(v.lang || ""));
+      const msg = parcel
+        ? `Cảnh báo, đơn hàng đã hủy, đã đóng ở kiện số ${parcel}`
+        : "Cảnh báo, đơn hàng đã hủy, không đóng gói";
+      const speakOnce = () => {
         const u = new SpeechSynthesisUtterance(msg);
-        u.voice = viVoice; u.lang = viVoice.lang; u.rate = 1.05; u.volume = 1;
-        cancelAudioTimers.push(setTimeout(() => window.speechSynthesis.speak(u), 1300));
-      }
+        if (viVoice) { u.voice = viVoice; u.lang = viVoice.lang; }
+        else { u.lang = "vi-VN"; }
+        u.rate = 1.05; u.volume = 1;
+        window.speechSynthesis.speak(u);
+      };
+      cancelAudioTimers.push(setTimeout(() => { speakOnce(); speakOnce(); }, 1300));
     }
   } catch(e) {}
 }
@@ -531,33 +567,35 @@ function render(data, tracking){
     card.className = "bg-white rounded-2xl shadow overflow-hidden pop " + sysMeta.cardBorder;
     card.innerHTML = `
       ${order.products.map(pr => `
-        <div class="border-b last:border-b-0 p-3 sm:p-3.5">
-          <div class="flex gap-3 items-stretch">
-            <div class="w-24 h-24 sm:w-28 sm:h-28 shrink-0 self-center">
-              ${pr.product_image_url
-                ? `<img src="${esc(pr.product_image_url)}" alt="${esc(pr.product_name||"Ảnh sản phẩm")}" class="w-full h-full object-cover rounded-xl bg-slate-50 border border-slate-100" onerror="this.style.display='none';this.nextElementSibling.classList.remove('hidden')">
-                   <div class="hidden w-full h-full rounded-xl bg-slate-100 flex items-center justify-center text-slate-400 text-xs text-center px-1">Không tải được ảnh</div>`
-                : `<div class="w-full h-full rounded-xl bg-slate-100 flex items-center justify-center text-slate-400 text-xs">Không có ảnh</div>`
-              }
-            </div>
-            <div class="flex-1 min-w-0 space-y-1.5">
-              <div class="font-extrabold text-lg sm:text-xl text-slate-900 leading-snug">${esc(pr.product_name||"—")}</div>
-              <div class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5">
-                <span class="text-[11px] font-bold uppercase tracking-wide text-slate-500">Phân loại: </span>
-                <span class="font-bold text-sm sm:text-base text-slate-900 break-words">${esc(pr.sku_or_variation||"—")}</span>
-              </div>
-              ${costText(pr) ? `
-              <div class="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-1.5">
-                <span class="text-[11px] font-bold uppercase tracking-wide text-emerald-700">Giá nhập: </span>
-                <span class="font-extrabold text-sm sm:text-base text-emerald-800">${esc(costText(pr))}</span>
-              </div>` : ""}
-            </div>
-            <div class="w-[4.5rem] sm:w-24 shrink-0 bg-orange-50 border-2 border-[#ee4d2d]/30 rounded-xl flex flex-col items-center justify-center px-1.5 py-2 text-center">
-              <div class="text-[11px] font-extrabold uppercase tracking-wide text-slate-600">Số lượng</div>
-              <div class="qty text-[#ee4d2d] mt-1">×${esc(pr.quantity ?? 0)}</div>
-            </div>
+        <div class="border-b last:border-b-0">
+          <div class="w-full bg-white p-2.5 sm:p-3 border-b border-slate-100 flex items-center justify-center">
+            ${pr.product_image_url
+              ? `<img src="${esc(pr.product_image_url)}" alt="${esc(pr.product_name||"Ảnh sản phẩm")}" class="w-full max-h-80 sm:max-h-96 aspect-square object-contain rounded-xl bg-slate-50" onerror="this.style.display='none';this.nextElementSibling.classList.remove('hidden')">
+                 <div class="hidden w-full h-48 rounded-xl bg-slate-100 flex items-center justify-center text-slate-400 text-sm">Không tải được ảnh</div>`
+              : `<div class="w-full h-48 rounded-xl bg-slate-100 flex items-center justify-center text-slate-400 text-sm">Không có ảnh</div>`
+            }
           </div>
-          <div class="mt-2 text-xs text-slate-400 font-mono break-all">SKU: ${esc(pr.product_sku||"—")}</div>
+          <div class="p-3.5 sm:p-4 space-y-2.5">
+            <div class="font-extrabold text-xl sm:text-2xl text-slate-900 leading-snug">${esc(pr.product_name||"—")}</div>
+            <div class="flex items-stretch gap-2.5">
+              <div class="flex-1 min-w-0 space-y-2">
+                <div class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+                  <div class="text-[11px] font-bold uppercase tracking-wide text-slate-500">Phân loại sản phẩm</div>
+                  <div class="font-bold text-sm sm:text-base text-slate-900 break-words">${esc(pr.sku_or_variation||"—")}</div>
+                </div>
+                ${costText(pr) ? `
+                <div class="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+                  <div class="text-[11px] font-bold uppercase tracking-wide text-emerald-700">Giá nhập</div>
+                  <div class="font-extrabold text-base sm:text-lg text-emerald-800">${esc(costText(pr))}</div>
+                </div>` : ""}
+              </div>
+              <div class="w-24 sm:w-28 shrink-0 bg-orange-50 border-2 border-[#ee4d2d]/30 rounded-xl flex flex-col items-center justify-center px-2 py-2 text-center">
+                <div class="text-[11px] font-extrabold uppercase tracking-wide text-slate-600">Số lượng</div>
+                <div class="qty text-[#ee4d2d] mt-1">×${esc(pr.quantity ?? 0)}</div>
+              </div>
+            </div>
+            <div class="text-xs text-slate-400 font-mono break-all">SKU: ${esc(pr.product_sku||"—")}</div>
+          </div>
         </div>`).join("")}
       <div class="p-3.5 sm:p-4 bg-slate-50 border-t border-slate-200 grid grid-cols-2 gap-2.5 text-sm">
         <div class="bg-white border border-slate-200 rounded-xl px-3 py-2">
