@@ -1,58 +1,80 @@
 /*************************************************
  * export_orders — Đồng bộ hàng loạt đơn về webapp đóng gói
  * ------------------------------------------------
- * MỤC ĐÍCH: webapp tải toàn bộ đơn một lần về máy (IndexedDB) rồi tra cứu
- * tại chỗ tức thì, thay vì gọi lookup_by_tracking cho từng lần quét
- * (đo thực tế 02/12/2026: mỗi lần gọi lookup tốn ~7–27 giây).
+ * ĐÃ VIẾT KHỚP VỚI "MTV Shopee Sync API v1" (file script cũ của Hoan):
+ * - Dữ liệu nằm ở 2 tab: Orders (16 cột) + OrderItems (6 cột),
+ *   dùng đúng SHEET_HEADERS / openSpreadsheet_ / ensureSheets_ /
+ *   readDataRows_ / normalizeTrackingNumber_ / json_ của file cũ.
+ * - Token + version đã được doPost kiểm tra trước khi rẽ nhánh,
+ *   nên file này KHÔNG kiểm tra token lại.
  *
- * CÁCH LẮP (làm 1 lần ở phía Apps Script):
- * 1. Mở project Apps Script đang chạy API lookup_by_tracking hiện tại.
- * 2. Tạo file mới tên "export_orders.gs", dán toàn bộ nội dung file này vào.
- * 3. Trong hàm doPost(e) hiện có, thêm nhánh rẽ TRƯỚC nhánh mặc định:
- *        if (body.action === "export_orders") return handleExportOrders_(body);
- *    (body = object JSON đã parse từ e.postData.contents, như code hiện tại.)
- * 4. Sửa hàm buildAllOrdersByTracking_() bên dưới để đọc ĐÚNG nguồn dữ liệu
- *    mà lookup_by_tracking đang dùng (cùng Sheet, cùng cách ghép sản phẩm).
- * 5. Deploy > Manage deployments > sửa bản deploy hiện tại > Version: New
- *    version > Deploy. (Bắt buộc tạo version mới, nếu không code mới không chạy.)
+ * CÁCH LẮP (1 lần):
+ * 1. Trong project Apps Script, tạo file mới tên "export_orders",
+ *    dán toàn bộ nội dung file này vào.
+ * 2. Trong doPost của file cũ, NGAY SAU nhánh lookup_by_tracking và
+ *    TRƯỚC dòng `if (payload.action !== "sync_orders")`, thêm:
+ *        if (payload.action === "export_orders") {
+ *          return handleExportOrders_();
+ *        }
+ * 3. Chạy thử testExportOrders() (chọn hàm trên thanh công cụ > Run),
+ *    xem Log: phải thấy số đơn > 0 và 1 đơn mẫu có products[].
+ * 4. Deploy > Manage deployments > (bút chì) > Version: New version > Deploy.
+ *    Không tạo version mới thì code mới không chạy.
  *
- * HỢP ĐỒNG DỮ LIỆU (webapp đang chờ đúng shape này):
- * Request : { action:"export_orders", version:"v1", token:"...", since:"<ISO hoặc rỗng>" }
- * Response: {
- *   success: true,
- *   server_time: "<ISO>",
- *   full: true,               // true = webapp thay toàn bộ bản sao trên máy
- *   orders: [
- *     {
- *       tracking_number: "SPXVN...",
- *       order_code: "261202...",
- *       order_status: "...",       // dùng để phát hiện đơn hủy
- *       system_status: "...",      // trạng thái trên hệ thống (đã đóng gói / đã hủy / để trống)
- *       total_price_text: "150.000đ",
- *       products: [
- *         { product_image_url:"...", product_name:"...", sku_or_variation:"...",
- *           product_sku:"...", quantity: 2 }
- *       ]
- *     }
- *   ]
- * }
- * LƯU Ý: mỗi phần tử orders[] phải GIỐNG HỆT 1 phần tử trong mảng orders[]
- * mà lookup_by_tracking trả về, cộng thêm tracking_number.
+ * HỢP ĐỒNG TRẢ VỀ (đúng shape webapp đang chờ):
+ * { success:true, server_time, full:true,
+ *   orders: [ { tracking_number, order_code, order_status, system_status,
+ *               total_price_text, ..., products: [...] } ] }
+ * Mỗi orders[] giống hệt 1 phần tử orders[] của lookup_by_tracking.
+ * Đơn chưa có tracking_number bị bỏ qua (chưa quét được); khi extension
+ * đồng bộ bổ sung mã vận đơn, lần sync kế tiếp của webapp sẽ nhận được,
+ * và webapp còn lớp tra trực tiếp trên server nên không sót đơn.
  *************************************************/
 
-function handleExportOrders_(body) {
-  // TODO: thay hằng số token cho khớp với cơ chế kiểm tra token hiện tại của project.
-  var EXPECTED_TOKEN = "congquyen123";
-  if (String(body.token || "") !== EXPECTED_TOKEN) {
-    return jsonOut_({ success: false, error: "invalid token" });
-  }
+function handleExportOrders_() {
+  const spreadsheet = openSpreadsheet_();
+  ensureSheets_(spreadsheet);
+  const ordersSheet = spreadsheet.getSheetByName("Orders");
+  const itemsSheet = spreadsheet.getSheetByName("OrderItems");
+  const orderRows = readDataRows_(ordersSheet, SHEET_HEADERS.Orders.length);
+  const itemRows = readDataRows_(itemsSheet, SHEET_HEADERS.OrderItems.length);
 
-  var orders = buildAllOrdersByTracking_();
+  // Nhóm sản phẩm theo order_code — cùng cách lookupByTracking_ đang làm.
+  const productsByOrder = new Map();
+  itemRows.forEach(row => {
+    const code = String(row[0] || "");
+    if (!productsByOrder.has(code)) productsByOrder.set(code, []);
+    productsByOrder.get(code).push({
+      product_name: String(row[1] || ""),
+      product_image_url: String(row[2] || ""),
+      sku_or_variation: String(row[3] || ""),
+      product_sku: String(row[4] || ""),
+      quantity: Number(row[5] || 0)
+    });
+  });
 
-  // Delta theo "since": bản mẫu này luôn trả FULL cho đơn giản và an toàn
-  // (dữ liệu 1 ngày nhỏ). Khi nào muốn delta thật: chỉ trả các đơn có
-  // updated_at > body.since và đặt full:false.
-  return jsonOut_({
+  const orders = [];
+  orderRows.forEach(row => {
+    const trackingNumber = String(row[9] || "").trim();
+    if (!trackingNumber) return; // chưa có mã vận đơn -> không quét được, bỏ qua
+    orders.push({
+      order_code: String(row[0] || ""),
+      buyer_username: String(row[1] || ""),
+      order_url: String(row[2] || ""),
+      total_price_text: String(row[3] || ""),
+      payment_method: String(row[4] || ""),
+      order_status: String(row[5] || ""),
+      status_description: String(row[6] || ""),
+      shipping_service: String(row[7] || ""),
+      shipping_method: String(row[8] || ""),
+      tracking_number: trackingNumber,
+      system_status: String(row[15] || ""),
+      items_count: Number(row[10] || 0),
+      products: productsByOrder.get(String(row[0] || "")) || []
+    });
+  });
+
+  return json_({
     success: true,
     server_time: new Date().toISOString(),
     full: true,
@@ -60,62 +82,11 @@ function handleExportOrders_(body) {
   });
 }
 
-/**
- * === PHẦN CẦN SỬA THEO DỮ LIỆU THẬT ===
- * Đọc toàn bộ đơn từ CÙNG nguồn mà lookup_by_tracking đang đọc, nhóm theo
- * tracking_number và trả về mảng orders[] theo hợp đồng ở trên.
- *
- * Bản khung dưới đây giả định Sheet có 1 dòng = 1 dòng sản phẩm, với các cột
- * (đổi tên cột / vị trí cho khớp Sheet thật):
- *   tracking_number | order_code | order_status | system_status |
- *   total_price_text | product_image_url | product_name |
- *   sku_or_variation | product_sku | quantity
- */
-function buildAllOrdersByTracking_() {
-  var SHEET_NAME = "Orders"; // TODO: tên tab thật
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sheet = ss.getSheetByName(SHEET_NAME);
-  if (!sheet) return [];
-
-  // Đọc 1 lần toàn bộ (batch getValues) — KHÔNG đọc từng dòng trong vòng lặp.
-  var values = sheet.getDataRange().getValues();
-  if (values.length < 2) return [];
-  var head = values[0].map(function (h) { return String(h).trim(); });
-  var col = {};
-  head.forEach(function (h, i) { col[h] = i; });
-
-  var byTracking = {};   // tracking -> order
-  var orderList = [];
-  for (var r = 1; r < values.length; r++) {
-    var row = values[r];
-    var tracking = String(row[col.tracking_number] || "").trim().toUpperCase();
-    if (!tracking) continue;
-    var order = byTracking[tracking];
-    if (!order) {
-      order = {
-        tracking_number: tracking,
-        order_code: String(row[col.order_code] || ""),
-        order_status: String(row[col.order_status] || ""),
-        system_status: String(row[col.system_status] || ""),
-        total_price_text: String(row[col.total_price_text] || ""),
-        products: []
-      };
-      byTracking[tracking] = order;
-      orderList.push(order);
-    }
-    order.products.push({
-      product_image_url: String(row[col.product_image_url] || ""),
-      product_name: String(row[col.product_name] || ""),
-      sku_or_variation: String(row[col.sku_or_variation] || ""),
-      product_sku: String(row[col.product_sku] || ""),
-      quantity: Number(row[col.quantity] || 0)
-    });
+/** Chạy thử trong editor: Run > testExportOrders, xem Execution log. */
+function testExportOrders() {
+  const parsed = JSON.parse(handleExportOrders_().getContent());
+  Logger.log("success=" + parsed.success + " | Số đơn có mã vận đơn: " + parsed.orders.length);
+  if (parsed.orders.length) {
+    Logger.log(JSON.stringify(parsed.orders[0]).slice(0, 800));
   }
-  return orderList;
-}
-
-function jsonOut_(obj) {
-  return ContentService
-    .createTextOutput(JSON.stringify(obj))
-    .setMimeType(ContentService.MimeType.JSON);
 }
