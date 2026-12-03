@@ -64,14 +64,16 @@ function handleExportOrders_() {
   }
 
   // Tên tra cứu (TUỲ CHỌN): tab "SkuMap" của sku_mapping.gs.
-  // Key: order_code|product_sku_raw -> lookup_name, chỉ lấy dòng matched.
-  // Cột SkuMap: A order_code | B product_sku_raw | D matched | E lookup_name
-  const lookupNames = new Map();
+  // Key: order_code|product_sku_raw -> { lookup_name, variation }, chỉ lấy
+  // dòng matched. Cột SkuMap: A order_code | B product_sku_raw | D matched |
+  // E lookup_name | F variation (Tên biến thể / phân loại ở file Quản lý)
+  const lookupInfo = new Map();
   const mapSheet = spreadsheet.getSheetByName("SkuMap");
   if (mapSheet && mapSheet.getLastRow() > 1) {
-    mapSheet.getRange(2, 1, mapSheet.getLastRow() - 1, 5).getValues().forEach(r => {
+    mapSheet.getRange(2, 1, mapSheet.getLastRow() - 1, 6).getValues().forEach(r => {
       const matched = r[3] === true || String(r[3]).toUpperCase() === "TRUE";
-      if (matched && r[4]) lookupNames.set(String(r[0]) + "|" + String(r[1]), String(r[4]));
+      if (matched && r[4]) lookupInfo.set(String(r[0]) + "|" + String(r[1]),
+        { lookup_name: String(r[4]), variation: String(r[5] || "") });
     });
   }
 
@@ -81,10 +83,14 @@ function handleExportOrders_() {
     const code = String(row[0] || "");
     if (!productsByOrder.has(code)) productsByOrder.set(code, []);
     const rawSku = String(row[4] || "");
-    const lookupName = lookupNames.get(code + "|" + rawSku);
+    const info = lookupInfo.get(code + "|" + rawSku);
     const product = {
-      // Đã map -> "Tên sản phẩm (tra cứu)"; chưa map -> tên Shopee gốc.
-      product_name: lookupName || String(row[1] || ""),
+      // Đã map -> product_name thay bằng "Tên sản phẩm (tra cứu)" và gắn
+      // thêm 2 field riêng lookup_name / lookup_variation cho webapp ưu
+      // tiên hiển thị; chưa map -> tên Shopee gốc, 2 field kia để trống.
+      product_name: info ? info.lookup_name : String(row[1] || ""),
+      lookup_name: info ? info.lookup_name : "",
+      lookup_variation: info ? info.variation : "",
       product_image_url: String(row[2] || ""),
       sku_or_variation: String(row[3] || ""),
       product_sku: rawSku,
