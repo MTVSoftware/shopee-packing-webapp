@@ -554,8 +554,8 @@ function render(data, tracking){
   const totalQtyAll = allProducts.reduce((s, x) => s + (+x.quantity || 0), 0);
   if (allProducts.length > 1) {
     const summary = document.createElement("div");
-    summary.className = "bg-orange-600 text-white rounded-2xl shadow p-4 text-center pop";
-    summary.innerHTML = `🧮 ĐƠN NÀY CÓ <span class="text-3xl font-black align-middle">${allProducts.length}</span> LOẠI SẢN PHẨM — TỔNG CẦN LẤY <span class="text-3xl font-black align-middle">×${totalQtyAll}</span> MÓN<br><span class="text-sm font-normal">Kiểm tra đủ từng loại ở các thẻ bên dưới trước khi bấm đã đóng gói.</span>`;
+    summary.className = "bg-orange-600 text-white rounded-2xl shadow px-4 py-3 pop font-bold text-base sm:text-lg space-y-1";
+    summary.innerHTML = `<div>🧺 Số sản phẩm cần lấy: <span class="font-black">${allProducts.length}</span></div><div>🔢 Tổng số món cần lấy: <span class="font-black">${totalQtyAll}</span></div>`;
     box.appendChild(summary);
   }
   data.orders.forEach(order => {
@@ -742,12 +742,18 @@ $("btnPacked").onclick = () => {
   // Không render() lại ở đây: render() sẽ xoá mất cảnh báo số kiện vừa hiện và phát lại âm thanh.
   saveState(); renderPackedList();
 };
-$("btnNext").onclick = () => { current = null; stopCancelAlert(); $("result").classList.add("hidden"); $("actionBox").classList.add("hidden"); hideAlert(); $("trackingInput").value=""; $("trackingInput").focus(); window.scrollTo({top:0,behavior:"smooth"}); };
+$("btnNext").onclick = async () => {
+  // Quét đơn tiếp = tự bật camera luôn, khỏi phải bấm thêm nút "Mở camera".
+  current = null; stopCancelAlert(); $("result").classList.add("hidden"); $("actionBox").classList.add("hidden"); hideAlert(); $("trackingInput").value = "";
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  await startScan();
+};
 $("btnClearPacked").onclick = () => { if (confirm("Xoá TOÀN BỘ danh sách đơn đã đóng gói trên máy này (mọi ngày)? Việc này không khôi phục được.")) { packed={}; saveState(); renderPackedList(); $("btnPacked").textContent = "✅ ĐÃ ĐÓNG GÓI XONG"; hideAlert(); } };
 
 /* ============ CAMERA SCANNER (QR + Barcode) ============ */
 let scanner = null, scanning = false;
-$("btnScan").onclick = async () => {
+$("btnScan").onclick = () => startScan();
+async function startScan() {
   unlockAudio();
   $("readerWrap").classList.remove("hidden"); $("btnScan").classList.add("hidden"); $("btnStopScan").classList.remove("hidden");
   if (!scanner) scanner = new Html5Qrcode("reader");
