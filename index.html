@@ -600,20 +600,23 @@ function render(data, tracking){
             <div>
               <div class="font-extrabold text-xl sm:text-2xl text-slate-900 leading-snug">${esc(dispName(pr))}</div>
               <div class="mt-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
-                <span class="text-[11px] font-bold uppercase tracking-wide text-slate-500">Phân loại: </span>
+                <span class="text-lg font-bold uppercase text-slate-500">Phân loại: </span>
                 <span class="font-bold text-lg text-slate-900 break-words">${esc(dispVar(pr))}</span>
               </div>
             </div>
             ${costText(pr) ? `
             <div class="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 flex items-center justify-between gap-3">
-              <span class="text-[11px] font-bold uppercase tracking-wide text-emerald-700">Giá nhập</span>
+              <span class="text-lg font-bold uppercase text-emerald-700">Giá nhập</span>
               <span class="font-extrabold text-lg text-emerald-800">${esc(costText(pr))}</span>
             </div>` : ""}
             <div class="bg-orange-50 border-2 border-[#ee4d2d]/30 rounded-xl px-4 py-2 flex items-center justify-between gap-3">
-              <span class="text-xs font-extrabold uppercase tracking-wide text-slate-600">Số lượng cần lấy</span>
+              <span class="text-lg font-bold uppercase text-slate-600">Số lượng cần lấy</span>
               <span class="text-lg font-black text-[#ee4d2d]">×${esc(pr.quantity ?? 0)}</span>
             </div>
-            <div class="text-lg text-slate-500 font-mono break-all">SKU: ${esc(pr.product_sku||"—")}</div>
+            <div class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between gap-3">
+              <span class="text-lg font-bold uppercase text-slate-500">SKU</span>
+              <span class="text-lg font-mono font-semibold text-slate-700 break-all text-right">${esc(pr.product_sku||"—")}</span>
+            </div>
           </div>
         </div>`).join("")}
       <div class="p-3.5 sm:p-4 bg-slate-50 border-t border-slate-200 grid grid-cols-2 gap-2.5 text-sm">
