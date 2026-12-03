@@ -481,7 +481,16 @@ function costText(pr) {
    chưa map được thì dùng tên Shopee gốc. Phân loại tương tự: lookup_variation
    (Tên biến thể / phân loại ở file Quản lý) trước, sku_or_variation sau. */
 function dispName(pr) { return pr.lookup_name || pr.product_name || "—"; }
-function dispVar(pr) { return pr.lookup_variation || pr.sku_or_variation || "—"; }
+/* Tên phân loại Shopee thô có dạng "Variation: Lá Sen Men Ngọc [U00000030 U00000169]"
+   — chứa cả mã SKU trong ngoặc vuông. Khi chưa có lookup_variation thì làm sạch
+   chuỗi này: bỏ phần [...] và tiền tố "Variation:", chỉ giữ tên phân loại thật.
+   Nếu làm sạch xong chỉ còn mã SKU hoặc rỗng -> coi như không có phân loại. */
+function cleanShopeeVar(s) {
+  let v = String(s || "").replace(/\[[^\]]*\]/g, "").replace(/^\s*(variation|phân loại)\s*:\s*/i, "").trim();
+  if (/^U\d+$/i.test(v)) v = "";
+  return v;
+}
+function dispVar(pr) { return pr.lookup_variation || cleanShopeeVar(pr.sku_or_variation) || "—"; }
 
 function getSystemStatusMeta(rawStatus) {
   const val = String(rawStatus || "").trim();
@@ -561,6 +570,12 @@ function render(data, tracking){
   data.orders.forEach(order => {
     const sysMeta = getSystemStatusMeta(order.system_status);
     const cancelled = /hủy|huỷ|cancel/i.test(order.order_status || "") || sysMeta.kind === "cancelled";
+    // Đã đánh dấu đóng gói NGAY TRÊN MÁY này thì badge trạng thái phải hiện
+    // "Đã đóng gói — Kiện số N", dù system_status trên Sheet vẫn để trống
+    // (app không ghi ngược lên Sheet). Quét lại đơn đã đóng cũng nhất quán.
+    const displayMeta = (p && !cancelled)
+      ? { ...sysMeta, label: "Đã đóng gói — Kiện số " + p.parcel, icon: "✅", badgeCls: "bg-emerald-100 text-emerald-800 border-emerald-300", cardBorder: "ring-2 ring-emerald-500" }
+      : sysMeta;
     if (cancelled) {
       anyCancelled = true;
       showAlert("🛑 ĐƠN ĐÃ HỦY — KHÔNG ĐÓNG GÓI!" + (p ? `<br>⚠️ ĐÃ ĐÓNG Ở KIỆN SỐ ${p.parcel} lúc ${new Date(p.at).toLocaleTimeString("vi-VN")} — tìm kiện số ${p.parcel} để lấy ra.` : "<br>Đơn này chưa đóng — bỏ phiếu ra, không lấy hàng."), "bg-red-600 text-white text-base sm:text-lg blink");
@@ -570,7 +585,7 @@ function render(data, tracking){
 
     const orderDate = getOrderDateText(order);
     const card = document.createElement("div");
-    card.className = "bg-white rounded-2xl shadow overflow-hidden pop " + sysMeta.cardBorder;
+    card.className = "bg-white rounded-2xl shadow overflow-hidden pop " + displayMeta.cardBorder;
     card.innerHTML = `
       ${order.products.map(pr => `
         <div class="border-b last:border-b-0">
@@ -586,19 +601,19 @@ function render(data, tracking){
               <div class="font-extrabold text-xl sm:text-2xl text-slate-900 leading-snug">${esc(dispName(pr))}</div>
               <div class="mt-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
                 <span class="text-[11px] font-bold uppercase tracking-wide text-slate-500">Phân loại: </span>
-                <span class="font-bold text-sm sm:text-base text-slate-900 break-words">${esc(dispVar(pr))}</span>
+                <span class="font-bold text-lg text-slate-900 break-words">${esc(dispVar(pr))}</span>
               </div>
             </div>
             ${costText(pr) ? `
             <div class="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 flex items-center justify-between gap-3">
               <span class="text-[11px] font-bold uppercase tracking-wide text-emerald-700">Giá nhập</span>
-              <span class="font-extrabold text-lg sm:text-xl text-emerald-800">${esc(costText(pr))}</span>
+              <span class="font-extrabold text-lg text-emerald-800">${esc(costText(pr))}</span>
             </div>` : ""}
             <div class="bg-orange-50 border-2 border-[#ee4d2d]/30 rounded-xl px-4 py-2 flex items-center justify-between gap-3">
               <span class="text-xs font-extrabold uppercase tracking-wide text-slate-600">Số lượng cần lấy</span>
-              <span class="qty text-[#ee4d2d]">×${esc(pr.quantity ?? 0)}</span>
+              <span class="text-lg font-black text-[#ee4d2d]">×${esc(pr.quantity ?? 0)}</span>
             </div>
-            <div class="text-xs text-slate-400 font-mono break-all">SKU: ${esc(pr.product_sku||"—")}</div>
+            <div class="text-lg text-slate-500 font-mono break-all">SKU: ${esc(pr.product_sku||"—")}</div>
           </div>
         </div>`).join("")}
       <div class="p-3.5 sm:p-4 bg-slate-50 border-t border-slate-200 grid grid-cols-2 gap-2.5 text-sm">
@@ -616,9 +631,9 @@ function render(data, tracking){
               <div class="text-[11px] font-bold uppercase tracking-wide text-slate-500">Trạng thái đơn hàng</div>
               <div class="font-bold text-slate-900 mt-0.5">${esc(order.order_status||"—")}</div>
             </div>
-            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-extrabold border ${sysMeta.badgeCls}">
-              <span>${sysMeta.icon}</span>
-              <span>${esc(sysMeta.label)}</span>
+            <span class="sys-badge inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-extrabold border ${displayMeta.badgeCls}">
+              <span>${displayMeta.icon}</span>
+              <span>${esc(displayMeta.label)}</span>
             </span>
           </div>
         ` : ""}
@@ -720,8 +735,7 @@ $("btnPacked").onclick = () => {
     if (!confirm("Huỷ đánh dấu đã đóng gói cho đơn " + t + " (kiện " + packed[t].parcel + ")?")) return;
     delete packed[t];
     saveState(); renderPackedList();
-    $("btnPacked").textContent = "✅ ĐÃ ĐÓNG GÓI XONG";
-    hideAlert();
+    render(current.data, t); // vẽ lại để badge trạng thái quay về theo Sheet
     return;
   } else {
     const used = Object.values(packed).filter(p => dayKeyOf(p.at) === todayKey()).map(p => p.parcel);
@@ -738,6 +752,12 @@ $("btnPacked").onclick = () => {
     showAlert(`📦 KIỆN SỐ <span class="text-4xl align-middle">${parcel}</span><br><span class="text-sm font-normal">Ghi ngay số ${parcel} lên phiếu / kiện hàng này.</span>`, "bg-green-600 text-white text-lg");
     okSound();
     $("btnPacked").textContent = `✅ ĐÃ ĐÓNG RỒI — KIỆN SỐ ${parcel} (bấm để huỷ đánh dấu)`;
+    // Cập nhật badge trạng thái ngay trên thẻ đang xem (không render lại
+    // để giữ nguyên cảnh báo số kiện vừa hiện):
+    document.querySelectorAll("#result .sys-badge").forEach(b => {
+      b.className = "sys-badge inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-extrabold border bg-emerald-100 text-emerald-800 border-emerald-300";
+      b.innerHTML = "<span>✅</span><span>Đã đóng gói — Kiện số " + parcel + "</span>";
+    });
   }
   // Không render() lại ở đây: render() sẽ xoá mất cảnh báo số kiện vừa hiện và phát lại âm thanh.
   saveState(); renderPackedList();

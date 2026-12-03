@@ -1,4 +1,4 @@
-const CACHE_NAME = "shopee-pack-v8";
+const CACHE_NAME = "shopee-pack-v9";
 const PRECACHE_URLS = ["/", "/index.html", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/icon.svg"];
 
 self.addEventListener("install", event => {
