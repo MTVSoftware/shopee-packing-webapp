@@ -150,7 +150,7 @@
 <script>
 /* ============ CONFIG ============ */
 const DEFAULTS = {
-  apiUrl: "https://script.google.com/macros/s/AKfycby2nsD_Ocs7HJeQ2ZON4RnbAua4yLRgXleTyEfPEG_UXsYFyqJAhNSlzJv_nuosf3P6/exec",
+  apiUrl: "https://script.google.com/macros/s/AKfycbxD1j2xF6Fcoe1qsdTb_t4DMpJfRHVMzTJO-9mLZPjtEx2Dq4601y1CW9f1Rh3jzgUD/exec",
   token: "congquyen123",
   useProxy: true
 };
@@ -477,6 +477,12 @@ function costText(pr) {
   return "";
 }
 
+/* Tên hiển thị: ưu tiên Tên sản phẩm tra cứu (lookup_name từ file Quản lý),
+   chưa map được thì dùng tên Shopee gốc. Phân loại tương tự: lookup_variation
+   (Tên biến thể / phân loại ở file Quản lý) trước, sku_or_variation sau. */
+function dispName(pr) { return pr.lookup_name || pr.product_name || "—"; }
+function dispVar(pr) { return pr.lookup_variation || pr.sku_or_variation || "—"; }
+
 function getSystemStatusMeta(rawStatus) {
   const val = String(rawStatus || "").trim();
   if (!val) {
@@ -548,8 +554,8 @@ function render(data, tracking){
   const totalQtyAll = allProducts.reduce((s, x) => s + (+x.quantity || 0), 0);
   if (allProducts.length > 1) {
     const summary = document.createElement("div");
-    summary.className = "bg-orange-600 text-white rounded-2xl shadow p-4 text-center pop";
-    summary.innerHTML = `🧮 ĐƠN NÀY CÓ <span class="text-3xl font-black align-middle">${allProducts.length}</span> LOẠI SẢN PHẨM — TỔNG CẦN LẤY <span class="text-3xl font-black align-middle">×${totalQtyAll}</span> MÓN<br><span class="text-sm font-normal">Kiểm tra đủ từng loại ở các thẻ bên dưới trước khi bấm đã đóng gói.</span>`;
+    summary.className = "bg-orange-600 text-white rounded-2xl shadow px-4 py-3 pop font-bold text-base sm:text-lg space-y-1";
+    summary.innerHTML = `<div>🧺 Số sản phẩm cần lấy: <span class="font-black">${allProducts.length}</span></div><div>🔢 Tổng số món cần lấy: <span class="font-black">${totalQtyAll}</span></div>`;
     box.appendChild(summary);
   }
   data.orders.forEach(order => {
@@ -570,29 +576,27 @@ function render(data, tracking){
         <div class="border-b last:border-b-0">
           <div class="w-full bg-white p-2.5 sm:p-3 border-b border-slate-100 flex items-center justify-center">
             ${pr.product_image_url
-              ? `<img src="${esc(pr.product_image_url)}" alt="${esc(pr.product_name||"Ảnh sản phẩm")}" class="w-full max-h-80 sm:max-h-96 aspect-square object-contain rounded-xl bg-slate-50" onerror="this.style.display='none';this.nextElementSibling.classList.remove('hidden')">
+              ? `<img src="${esc(pr.product_image_url)}" alt="${esc(dispName(pr))}" class="w-full max-h-80 sm:max-h-96 aspect-square object-contain rounded-xl bg-slate-50" onerror="this.style.display='none';this.nextElementSibling.classList.remove('hidden')">
                  <div class="hidden w-full h-48 rounded-xl bg-slate-100 flex items-center justify-center text-slate-400 text-sm">Không tải được ảnh</div>`
               : `<div class="w-full h-48 rounded-xl bg-slate-100 flex items-center justify-center text-slate-400 text-sm">Không có ảnh</div>`
             }
           </div>
           <div class="p-3.5 sm:p-4 space-y-2.5">
-            <div class="font-extrabold text-xl sm:text-2xl text-slate-900 leading-snug">${esc(pr.product_name||"—")}</div>
-            <div class="flex items-stretch gap-2.5">
-              <div class="flex-1 min-w-0 space-y-2">
-                <div class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
-                  <div class="text-[11px] font-bold uppercase tracking-wide text-slate-500">Phân loại sản phẩm</div>
-                  <div class="font-bold text-sm sm:text-base text-slate-900 break-words">${esc(pr.sku_or_variation||"—")}</div>
-                </div>
-                ${costText(pr) ? `
-                <div class="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
-                  <div class="text-[11px] font-bold uppercase tracking-wide text-emerald-700">Giá nhập</div>
-                  <div class="font-extrabold text-base sm:text-lg text-emerald-800">${esc(costText(pr))}</div>
-                </div>` : ""}
+            <div>
+              <div class="font-extrabold text-xl sm:text-2xl text-slate-900 leading-snug">${esc(dispName(pr))}</div>
+              <div class="mt-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+                <span class="text-[11px] font-bold uppercase tracking-wide text-slate-500">Phân loại: </span>
+                <span class="font-bold text-sm sm:text-base text-slate-900 break-words">${esc(dispVar(pr))}</span>
               </div>
-              <div class="w-24 sm:w-28 shrink-0 bg-orange-50 border-2 border-[#ee4d2d]/30 rounded-xl flex flex-col items-center justify-center px-2 py-2 text-center">
-                <div class="text-[11px] font-extrabold uppercase tracking-wide text-slate-600">Số lượng</div>
-                <div class="qty text-[#ee4d2d] mt-1">×${esc(pr.quantity ?? 0)}</div>
-              </div>
+            </div>
+            ${costText(pr) ? `
+            <div class="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 flex items-center justify-between gap-3">
+              <span class="text-[11px] font-bold uppercase tracking-wide text-emerald-700">Giá nhập</span>
+              <span class="font-extrabold text-lg sm:text-xl text-emerald-800">${esc(costText(pr))}</span>
+            </div>` : ""}
+            <div class="bg-orange-50 border-2 border-[#ee4d2d]/30 rounded-xl px-4 py-2 flex items-center justify-between gap-3">
+              <span class="text-xs font-extrabold uppercase tracking-wide text-slate-600">Số lượng cần lấy</span>
+              <span class="qty text-[#ee4d2d]">×${esc(pr.quantity ?? 0)}</span>
             </div>
             <div class="text-xs text-slate-400 font-mono break-all">SKU: ${esc(pr.product_sku||"—")}</div>
           </div>
@@ -728,7 +732,7 @@ $("btnPacked").onclick = () => {
       parcel,
       at: new Date().toISOString(),
       order_code: firstOrder?.order_code || "",
-      product_name: firstOrder?.products?.[0]?.product_name || "",
+      product_name: firstOrder?.products?.[0] ? dispName(firstOrder.products[0]) : "",
       qty: totalQty
     };
     showAlert(`📦 KIỆN SỐ <span class="text-4xl align-middle">${parcel}</span><br><span class="text-sm font-normal">Ghi ngay số ${parcel} lên phiếu / kiện hàng này.</span>`, "bg-green-600 text-white text-lg");
@@ -738,12 +742,18 @@ $("btnPacked").onclick = () => {
   // Không render() lại ở đây: render() sẽ xoá mất cảnh báo số kiện vừa hiện và phát lại âm thanh.
   saveState(); renderPackedList();
 };
-$("btnNext").onclick = () => { current = null; stopCancelAlert(); $("result").classList.add("hidden"); $("actionBox").classList.add("hidden"); hideAlert(); $("trackingInput").value=""; $("trackingInput").focus(); window.scrollTo({top:0,behavior:"smooth"}); };
+$("btnNext").onclick = async () => {
+  // Quét đơn tiếp = tự bật camera luôn, khỏi phải bấm thêm nút "Mở camera".
+  current = null; stopCancelAlert(); $("result").classList.add("hidden"); $("actionBox").classList.add("hidden"); hideAlert(); $("trackingInput").value = "";
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  await startScan();
+};
 $("btnClearPacked").onclick = () => { if (confirm("Xoá TOÀN BỘ danh sách đơn đã đóng gói trên máy này (mọi ngày)? Việc này không khôi phục được.")) { packed={}; saveState(); renderPackedList(); $("btnPacked").textContent = "✅ ĐÃ ĐÓNG GÓI XONG"; hideAlert(); } };
 
 /* ============ CAMERA SCANNER (QR + Barcode) ============ */
 let scanner = null, scanning = false;
-$("btnScan").onclick = async () => {
+$("btnScan").onclick = () => startScan();
+async function startScan() {
   unlockAudio();
   $("readerWrap").classList.remove("hidden"); $("btnScan").classList.add("hidden"); $("btnStopScan").classList.remove("hidden");
   if (!scanner) scanner = new Html5Qrcode("reader");

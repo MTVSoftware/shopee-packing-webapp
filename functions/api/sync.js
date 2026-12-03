@@ -3,7 +3,7 @@
 // tải toàn bộ đơn của ngày về máy và tra cứu tại chỗ, không chờ mạng mỗi lần quét.
 // Cấu hình token ở server: Cloudflare Pages > Settings > Environment variables > PACKING_TOKEN
 // Nếu không đặt PACKING_TOKEN, proxy dùng token client gửi lên (vẫn chạy, chỉ không giấu được token).
-const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycby2nsD_Ocs7HJeQ2ZON4RnbAua4yLRgXleTyEfPEG_UXsYFyqJAhNSlzJv_nuosf3P6/exec";
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxD1j2xF6Fcoe1qsdTb_t4DMpJfRHVMzTJO-9mLZPjtEx2Dq4601y1CW9f1Rh3jzgUD/exec";
 
 export async function onRequestPost({ request, env }) {
   try {

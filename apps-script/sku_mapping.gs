@@ -98,17 +98,25 @@ function processSkuMapping_() {
   // Dòng đã MATCH thì bỏ qua; dòng CHƯA match thì quét lại mỗi lượt (để khi
   // SKU được bổ sung vào file Quản lý, dòng tự chuyển thành matched và được
   // cập nhật tại chỗ, không sinh dòng trùng).
+  // ĐỒNG THỜI nạp luôn giá nhập của các dòng đã matched vào bảng costs:
+  // SkuCosts vì thế TỰ LÀNH — nếu tab SkuCosts bị xoá/trống hoặc lượt chạy
+  // đầu lỗi giữa chừng sau khi đã ghi SkuMap, lượt sau vẫn khôi phục đủ giá
+  // từ chính SkuMap, không mất vĩnh viễn như bản trước.
   const existing = new Map();
-  if (mapSheet.getLastRow() > 1) {
-    mapSheet.getRange(2, 1, mapSheet.getLastRow() - 1, 4).getValues()
-      .forEach((r, i) => existing.set(String(r[0]) + "|" + String(r[1]),
-        { rowIndex: i + 2, matched: r[3] === true || String(r[3]).toUpperCase() === "TRUE" }));
-  }
-  // SkuCosts hiện có: effective_sku -> cost_price_text
   const costs = new Map();
+  if (mapSheet.getLastRow() > 1) {
+    // A order_code | B raw | C effective_sku | D matched | ... | H cost_price
+    mapSheet.getRange(2, 1, mapSheet.getLastRow() - 1, 8).getValues()
+      .forEach((r, i) => {
+        const matched = r[3] === true || String(r[3]).toUpperCase() === "TRUE";
+        existing.set(String(r[0]) + "|" + String(r[1]), { rowIndex: i + 2, matched: matched });
+        if (matched && r[2] && r[7]) costs.set(String(r[2]), formatVndText_(r[7]));
+      });
+  }
+  // SkuCosts hiện có: effective_sku -> cost_price_text (gộp thêm nếu có)
   if (costsSheet.getLastRow() > 1) {
     costsSheet.getRange(2, 1, costsSheet.getLastRow() - 1, 2).getValues()
-      .forEach(r => { if (r[0]) costs.set(String(r[0]), String(r[1] || "")); });
+      .forEach(r => { if (r[0] && !costs.has(String(r[0]))) costs.set(String(r[0]), String(r[1] || "")); });
   }
 
   const master = readSkuMasterIndex_(); // <-- truy vấn chỉ-đọc sang file Quản lý
@@ -168,6 +176,41 @@ function processSkuMapping() {
   } finally {
     lock.releaseLock();
   }
+}
+
+/**
+ * Chẩn đoán giá nhập: Run > debugSkuMapping, đọc Execution log.
+ * Cho biết từng khâu: master có bao nhiêu SKU có giá, OrderItems có bao
+ * nhiêu dòng map được, bao nhiêu dòng map được CÓ giá, SkuCosts đang có
+ * bao nhiêu dòng — kèm 5 mẫu map gần nhất để đối chiếu bằng mắt.
+ */
+function debugSkuMapping() {
+  const master = readSkuMasterIndex_();
+  let masterWithCost = 0;
+  master.forEach(info => { if (info.cost_price) masterWithCost++; });
+  Logger.log("File Quản lý: " + master.size + " SKU, trong đó " + masterWithCost + " SKU có giá nhập.");
+
+  const spreadsheet = openSpreadsheet_();
+  const itemRows = readDataRows_(spreadsheet.getSheetByName("OrderItems"), SHEET_HEADERS.OrderItems.length);
+  let matched = 0, matchedWithCost = 0;
+  const samples = [];
+  itemRows.forEach(row => {
+    const eff = effectiveSku_(row[4]);
+    const info = master.get(eff);
+    if (info) {
+      matched++;
+      if (info.cost_price) matchedWithCost++;
+      if (samples.length < 5) samples.push(row[4] + " -> " + eff + " | " + info.lookup_name +
+        " | giá nhập master: '" + (info.cost_price || "(TRỐNG)") + "'");
+    }
+  });
+  Logger.log("OrderItems: " + itemRows.length + " dòng | map được: " + matched + " | map được và CÓ giá: " + matchedWithCost);
+  samples.forEach(s => Logger.log("  mẫu: " + s));
+
+  const costsSheet = spreadsheet.getSheetByName("SkuCosts");
+  Logger.log("Tab SkuCosts hiện có: " + (costsSheet ? Math.max(costsSheet.getLastRow() - 1, 0) : 0) + " dòng giá.");
+  const mapSheet = spreadsheet.getSheetByName("SkuMap");
+  Logger.log("Tab SkuMap hiện có: " + (mapSheet ? Math.max(mapSheet.getLastRow() - 1, 0) : 0) + " dòng.");
 }
 
 /** Cài trigger: chạy installSkuMapping() MỘT lần trong editor. */
