@@ -646,9 +646,9 @@ function render(data, tracking){
           <div class="p-3.5 sm:p-4 space-y-2.5">
             <div>
               <div class="font-extrabold text-xl sm:text-2xl text-slate-900 leading-snug">${esc(dispName(pr))}</div>
-              <div class="mt-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
-                <span class="text-lg font-bold uppercase text-slate-500">Phân loại: </span>
-                <span class="font-bold text-lg text-slate-900 break-words">${esc(dispVar(pr))}</span>
+              <div class="mt-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between gap-3">
+                <span class="text-lg font-bold uppercase text-slate-500 shrink-0">Phân loại</span>
+                <span class="font-bold text-lg text-slate-900 break-words text-right">${esc(dispVar(pr))}</span>
               </div>
             </div>
             ${costText(pr) ? `
