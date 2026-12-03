@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#ee4d2d">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Đóng Gói">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
@@ -52,20 +52,22 @@
 
 <!-- HEADER -->
 <header class="safe-top bg-[#ee4d2d] text-white sticky top-0 z-40 shadow">
-  <div class="max-w-xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
-    <div class="min-w-0">
-      <h1 class="font-extrabold text-lg leading-tight truncate">📦 Đóng Gói Shopee</h1>
-      <p class="text-xs text-white/85 truncate">Quét mã vận đơn → hiện đúng món cần lấy</p>
-    </div>
-    <div class="flex items-center gap-3 shrink-0">
-      <button id="btnInstall" type="button" class="hidden bg-white/15 hover:bg-white/25 border border-white/30 text-white text-xs font-bold px-2.5 py-1.5 rounded-xl active:scale-95 transition">📲 Ghim app</button>
-      <div class="text-right text-xs">
-        <div>🕐 Chờ lấy hàng</div>
-        <div id="statAwaiting" class="text-2xl font-black leading-none">–</div>
+  <div class="max-w-xl mx-auto px-4 py-3">
+    <div class="flex items-center justify-between gap-2">
+      <div class="min-w-0">
+        <h1 class="font-extrabold text-lg leading-tight">📦 Đóng Gói Shopee</h1>
+        <p class="text-xs text-white/85">Quét mã vận đơn → hiện đúng món cần lấy</p>
       </div>
-      <div class="text-right text-xs">
-        <div>Đã đóng hôm nay</div>
-        <div id="statPacked" class="text-2xl font-black leading-none">0</div>
+      <button id="btnInstall" type="button" class="hidden shrink-0 bg-white/15 hover:bg-white/25 border border-white/30 text-white text-xs font-bold px-2.5 py-1.5 rounded-xl active:scale-95 transition">📲 Ghim app</button>
+    </div>
+    <div class="flex gap-2 mt-2.5">
+      <div class="flex-1 bg-white/15 border border-white/25 rounded-xl px-3 py-1.5 flex items-center justify-between gap-2">
+        <span class="text-xs font-bold">🕐 Chờ lấy hàng</span>
+        <span id="statAwaiting" class="text-2xl font-black leading-none">–</span>
+      </div>
+      <div class="flex-1 bg-white/15 border border-white/25 rounded-xl px-3 py-1.5 flex items-center justify-between gap-2">
+        <span class="text-xs font-bold">✅ Đã đóng hôm nay</span>
+        <span id="statPacked" class="text-2xl font-black leading-none">0</span>
       </div>
     </div>
   </div>
