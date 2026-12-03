@@ -29,12 +29,16 @@
   @keyframes splashPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.07)}}
   .splash-logo{animation:splashPulse 1.6s ease-in-out infinite}
   #splash{transition:opacity .35s ease}
+  /* Tai thỏ / Dynamic Island (iPhone X trở lên): chừa vùng an toàn để nội
+     dung không bị notch che/mờ khi cài app (status bar translucent). */
+  .safe-top{padding-top:env(safe-area-inset-top,0px)}
+  .safe-bottom{padding-bottom:env(safe-area-inset-bottom,0px)}
 </style>
 </head>
 <body class="bg-slate-100 min-h-screen pb-24">
 
 <!-- SPLASH: tải đơn về máy xong mới vào giao diện chính -->
-<div id="splash" class="fixed inset-0 z-[100] bg-[#ee4d2d] text-white flex flex-col items-center justify-center gap-4 px-6 text-center">
+<div id="splash" class="safe-top safe-bottom fixed inset-0 z-[100] bg-[#ee4d2d] text-white flex flex-col items-center justify-center gap-4 px-6 text-center">
   <div class="splash-logo text-6xl">📦</div>
   <div>
     <div class="font-black text-2xl leading-tight">Đóng Gói Shopee</div>
@@ -47,7 +51,7 @@
 </div>
 
 <!-- HEADER -->
-<header class="bg-[#ee4d2d] text-white sticky top-0 z-40 shadow">
+<header class="safe-top bg-[#ee4d2d] text-white sticky top-0 z-40 shadow">
   <div class="max-w-xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
     <div class="min-w-0">
       <h1 class="font-extrabold text-lg leading-tight truncate">📦 Đóng Gói Shopee</h1>
@@ -141,7 +145,7 @@
       <label class="flex items-center gap-2"><input id="cfgProxy" type="checkbox" class="w-4 h-4"> Dùng proxy Cloudflare <span class="font-mono text-xs">/api/lookup</span> (khuyên bật khi đã deploy — tránh lỗi CORS của Google)</label>
       <button id="btnSaveCfg" class="bg-slate-900 text-white font-bold px-4 py-2 rounded-lg">Lưu cài đặt</button>
       <button id="btnTestVoice" type="button" class="bg-red-600 text-white font-bold px-4 py-2 rounded-lg ml-2">🔊 Test giọng cảnh báo đơn hủy</button>
-      <p class="text-xs text-slate-500">Bấm nút test để kiểm tra loa/giọng đọc trên máy này: đạt là nghe còi + giọng đọc "Cảnh báo, đơn hàng đã hủy…" 2 lần. Không nghe tiếng: kiểm tra âm lượng media của máy và bảo đảm máy có Google TTS (Cài đặt máy → Văn bản thành giọng nói).</p>
+      <p class="text-xs text-slate-500">Bấm nút test để kiểm tra loa/giọng đọc trên máy này: đạt là nghe còi + giọng đọc "Cảnh báo! Đơn hàng đã hủy, không đóng gói!" 2 lần. Giọng này là file ghi sẵn trong app (không phụ thuộc máy có sẵn giọng đọc hay không). Không nghe tiếng: kiểm tra âm lượng media của máy và tắt chế độ im lặng.</p>
       <p class="text-xs text-slate-500">Lưu ý: token để trong web tĩnh thì ai mở web cũng xem được mã nguồn. Chỉ nên dùng nội bộ / đặt Cloudflare Access bảo vệ trang nếu đưa ra ngoài.</p>
     </div>
   </details>
@@ -202,7 +206,46 @@ const unlockAudio = () => {
     if (AC.state === "suspended") AC.resume();
   } catch(e) {}
   primeTTS();
+  loadCancelClip();
 };
+
+/* ============ GIỌNG CẢNH BÁO DẠNG FILE (đường âm thanh CHÍNH) ============
+   speechSynthesis trên điện thoại rất hay câm (không có TTS engine/giọng
+   Việt, PWA standalone bị chặn...) trong khi còi WebAudio vẫn kêu. Vì vậy
+   giọng cảnh báo được thu sẵn thành file MP3 (assets/cancel-warning.mp3)
+   và phát qua chính đường WebAudio như tiếng còi -> máy nào kêu còi được
+   là đọc được. speechSynthesis chỉ còn là lớp dự phòng khi file lỗi. */
+let cancelClipBuffer = null, cancelClipSource = null, cancelClipLoading = false;
+function loadCancelClip() {
+  if (cancelClipBuffer || cancelClipLoading) return;
+  cancelClipLoading = true;
+  fetch("assets/cancel-warning.mp3")
+    .then(r => { if (!r.ok) throw new Error("http " + r.status); return r.arrayBuffer(); })
+    .then(ab => {
+      if (!AC) throw new Error("no AudioContext yet");
+      return AC.decodeAudioData(ab);
+    })
+    .then(buf => { cancelClipBuffer = buf; })
+    .catch(() => {})
+    .finally(() => { cancelClipLoading = false; });
+}
+function playCancelClip() {
+  try {
+    if (!cancelClipBuffer || !AC) return false;
+    stopCancelClip();
+    const src = AC.createBufferSource();
+    src.buffer = cancelClipBuffer;
+    const g = AC.createGain();
+    g.gain.value = 1;
+    src.connect(g); g.connect(AC.destination);
+    src.start();
+    cancelClipSource = src;
+    return true;
+  } catch(e) { return false; }
+}
+function stopCancelClip() {
+  try { if (cancelClipSource) { cancelClipSource.stop(); cancelClipSource = null; } } catch(e) {}
+}
 const beep = (f=880, d=120, type="sine", vol=.25) => {
   try {
     unlockAudio();
@@ -220,6 +263,7 @@ const errSound = () => { beep(220,260,"square"); navigator.vibrate && navigator.
 function stopCancelAlert() {
   cancelAudioTimers.forEach(t => clearTimeout(t));
   cancelAudioTimers = [];
+  stopCancelClip();
   try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch(e) {}
   setCancelScreenBorder(false);
 }
@@ -237,29 +281,30 @@ function cancelSound(parcel) {
   });
   navigator.vibrate && navigator.vibrate([250, 100, 250, 100, 400]);
 
-  // Giọng cảnh báo: LUÔN thử đọc, kể cả khi máy không liệt kê giọng Việt.
-  // - Có giọng vi trong danh sách đã nạp sẵn: dùng giọng đó.
-  // - Không có: vẫn tạo utterance với lang="vi-VN" và giọng mặc định —
-  //   Google TTS trên Android tự phân giải theo ngôn ngữ. (Bản cũ: không
-  //   tìm thấy giọng vi là bỏ qua luôn -> điện thoại không có giọng cảnh báo.)
-  // Đọc 2 lần liên tiếp cho dễ nghe giữa xưởng ồn.
-  try {
-    if ("speechSynthesis" in window && "SpeechSynthesisUtterance" in window) {
-      refreshVoices();
-      const viVoice = ttsVoices.find(v => /^vi\b/i.test(v.lang || ""));
-      const msg = parcel
-        ? `Cảnh báo, đơn hàng đã hủy, đã đóng ở kiện số ${parcel}`
-        : "Cảnh báo, đơn hàng đã hủy, không đóng gói";
-      const speakOnce = () => {
-        const u = new SpeechSynthesisUtterance(msg);
-        if (viVoice) { u.voice = viVoice; u.lang = viVoice.lang; }
-        else { u.lang = "vi-VN"; }
-        u.rate = 1.05; u.volume = 1;
-        window.speechSynthesis.speak(u);
-      };
-      cancelAudioTimers.push(setTimeout(() => { speakOnce(); speakOnce(); }, 1300));
-    }
-  } catch(e) {}
+  // Giọng cảnh báo: ưu tiên FILE GIỌNG thu sẵn phát qua WebAudio (cùng
+  // đường với tiếng còi — máy nào kêu còi được là có giọng). File tự đọc
+  // 2 lần trong 1 clip. Chỉ khi file chưa tải được mới lùi về
+  // speechSynthesis của máy (kèm số kiện như trước).
+  cancelAudioTimers.push(setTimeout(() => {
+    if (playCancelClip()) return;
+    try {
+      if ("speechSynthesis" in window && "SpeechSynthesisUtterance" in window) {
+        refreshVoices();
+        const viVoice = ttsVoices.find(v => /^vi\b/i.test(v.lang || ""));
+        const msg = parcel
+          ? `Cảnh báo, đơn hàng đã hủy, đã đóng ở kiện số ${parcel}`
+          : "Cảnh báo, đơn hàng đã hủy, không đóng gói";
+        const speakOnce = () => {
+          const u = new SpeechSynthesisUtterance(msg);
+          if (viVoice) { u.voice = viVoice; u.lang = viVoice.lang; }
+          else { u.lang = "vi-VN"; }
+          u.rate = 1.05; u.volume = 1;
+          window.speechSynthesis.speak(u);
+        };
+        speakOnce(); speakOnce();
+      }
+    } catch(e) {}
+  }, 1300));
 }
 
 function setCancelScreenBorder(active) {
@@ -805,6 +850,7 @@ async function stopScan(){ if (scanner && scanning) { try{ await scanner.stop();
 $("btnStopScan").onclick = stopScan;
 
 renderPackedList();
+loadCancelClip(); // tải sẵn file giọng cảnh báo vào cache ngay khi mở app
 
 /* ============ KHỞI TẠO + SPLASH ============
    Vào app là hiện màn hình tải trước: tải đơn về máy xong mới vào giao diện
