@@ -20,6 +20,8 @@
   .qty{font-size:clamp(2.25rem,9vw,3.5rem);line-height:1;font-weight:900}
   @keyframes pop{0%{transform:scale(.96);opacity:.4}100%{transform:scale(1);opacity:1}}
   .pop{animation:pop .18s ease-out}
+  @keyframes shakeX{0%,100%{transform:translateX(0)}20%{transform:translateX(-9px)}40%{transform:translateX(9px)}60%{transform:translateX(-6px)}80%{transform:translateX(6px)}}
+  .shake{animation:shakeX .45s ease}
   @keyframes blink{0%,100%{opacity:1}50%{opacity:.35}}
   .blink{animation:blink 1s infinite}
   @keyframes cancelEdgePulse{0%,100%{opacity:1}50%{opacity:.28}}
@@ -120,10 +122,26 @@
 
   <!-- ACTION -->
   <section id="actionBox" class="hidden bg-white rounded-2xl shadow p-4 space-y-2">
-    <button id="btnPacked" class="w-full bg-green-600 text-white text-xl font-black py-4 rounded-2xl active:scale-[.98] transition">✅ ĐÃ ĐÓNG GÓI XONG</button>
+    <div id="packBtnRow" class="flex gap-2">
+      <button id="btnPacked" class="flex-1 bg-green-600 text-white text-lg font-black py-4 rounded-2xl active:scale-[.98] transition">✅ ĐÃ ĐÓNG GÓI</button>
+      <button id="btnUnpack" class="flex-1 bg-red-600 text-white text-lg font-black py-4 rounded-2xl active:scale-[.98] transition">✖ HỦY ĐÓNG GÓI</button>
+    </div>
     <button id="btnNext" class="w-full bg-slate-200 text-slate-800 font-bold py-3 rounded-2xl active:scale-[.98] transition">➡️ Quét đơn tiếp theo</button>
-    <p class="text-xs text-slate-500 text-center">Bấm “Đã đóng gói xong” → app cấp <b>số kiện</b>, ghi số đó lên phiếu/kiện. Đơn hủy sau này quét lại sẽ báo đỏ + cho biết kiện số mấy để tìm ra.</p>
+    <p class="text-xs text-slate-500 text-center">Bấm “Đã đóng gói” → app cấp <b>số kiện</b>, ghi số đó lên phiếu/kiện. Đơn hủy sau này quét lại sẽ báo đỏ + cho biết kiện số mấy để tìm ra. Bấm nhầm thì dùng nút đỏ <b>Hủy đóng gói</b> (app sẽ hỏi xác nhận).</p>
   </section>
+
+  <!-- CONFIRM UNPACK MODAL -->
+  <div id="confirmUnpack" class="hidden fixed inset-0 z-[70] bg-black/60 flex items-center justify-center p-4">
+    <div id="confirmUnpackCard" class="bg-white rounded-3xl shadow-2xl max-w-sm w-full p-5 text-center">
+      <div class="text-5xl">⚠️</div>
+      <h3 class="font-black text-xl text-red-600 mt-2">Hủy đóng gói đơn này?</h3>
+      <p id="confirmUnpackMsg" class="text-slate-700 mt-2 text-sm leading-relaxed"></p>
+      <div class="flex gap-2 mt-5">
+        <button id="btnUnpackNo" type="button" class="flex-1 bg-slate-200 text-slate-800 font-black py-3.5 rounded-2xl active:scale-[.98] transition">↩️ Giữ nguyên</button>
+        <button id="btnUnpackYes" type="button" class="flex-1 bg-red-600 text-white font-black py-3.5 rounded-2xl active:scale-[.98] transition">✖ Hủy đóng gói</button>
+      </div>
+    </div>
+  </div>
 
   <!-- PACKED LIST -->
   <section class="bg-white rounded-2xl shadow p-4">
@@ -595,6 +613,22 @@ function getOrderDateText(order) {
   return "—";
 }
 
+/* Hai nút Đóng gói / Hủy đóng gói: trạng thái theo đơn đang xem.
+   Chưa đóng: nút xanh bật, nút đỏ tắt. Đã đóng: ngược lại. Đơn hủy: ẩn cả hàng. */
+function updatePackButtons(tracking, anyCancelled){
+  const p = packed[tracking];
+  $("packBtnRow").style.display = anyCancelled ? "none" : "";
+  const bp = $("btnPacked"), bu = $("btnUnpack");
+  if (p) {
+    bp.disabled = true; bp.classList.add("opacity-40");
+    bp.textContent = "✅ ĐÃ ĐÓNG — KIỆN SỐ " + p.parcel;
+    bu.disabled = false; bu.classList.remove("opacity-40");
+  } else {
+    bp.disabled = false; bp.classList.remove("opacity-40");
+    bp.textContent = "✅ ĐÃ ĐÓNG GÓI";
+    bu.disabled = true; bu.classList.add("opacity-40");
+  }
+}
 function showAlert(html, cls){ const a=$("alertBox"); a.className = "rounded-2xl p-4 font-bold text-center pop " + cls; a.innerHTML = html; a.classList.remove("hidden"); }
 function hideAlert(){ $("alertBox").classList.add("hidden"); }
 
@@ -690,8 +724,8 @@ function render(data, tracking){
       </div>`;
     box.appendChild(card);
   });
-  // Đơn đã hủy thì KHÔNG được bấm "Đã đóng gói xong" — ẩn hẳn nút để tránh đóng nhầm
-  $("btnPacked").style.display = anyCancelled ? "none" : "";
+  // Đơn đã hủy thì KHÔNG được đóng gói — ẩn hẳn hàng nút để tránh đóng nhầm
+  $("packBtnRow").style.display = anyCancelled ? "none" : "";
   if (anyCancelled) {
     cancelSound(p?.parcel);
     setCancelScreenBorder(true);
@@ -699,7 +733,7 @@ function render(data, tracking){
     okSound();
   }
   box.classList.remove("hidden"); $("actionBox").classList.remove("hidden");
-  $("btnPacked").textContent = p ? `✅ ĐÃ ĐÓNG RỒI — KIỆN SỐ ${p.parcel} (bấm để huỷ đánh dấu)` : "✅ ĐÃ ĐÓNG GÓI XONG";
+  updatePackButtons(tracking, anyCancelled);
   const scrollTarget = !$("alertBox").classList.contains("hidden") ? $("alertBox") : box;
   window.scrollTo({ top: Math.max(0, scrollTarget.offsetTop - 70), behavior:"smooth" });
 }
@@ -779,38 +813,52 @@ $("trackingInput").addEventListener("keydown", e => { if (e.key === "Enter") { e
 document.addEventListener("click", e => { if (!/INPUT|BUTTON|A|SUMMARY/.test(e.target.tagName)) $("trackingInput").focus(); });
 
 $("btnPacked").onclick = () => {
-  if (!current) return;
+  if (!current || packed[current.tracking]) return;
   const t = current.tracking;
-  if (packed[t]) { // huỷ đánh dấu
-    if (!confirm("Huỷ đánh dấu đã đóng gói cho đơn " + t + " (kiện " + packed[t].parcel + ")?")) return;
-    delete packed[t];
-    saveState(); renderPackedList();
-    render(current.data, t); // vẽ lại để badge trạng thái quay về theo Sheet
-    return;
-  } else {
-    const used = Object.values(packed).filter(p => dayKeyOf(p.at) === todayKey()).map(p => p.parcel);
-    const parcel = used.length ? Math.max(...used) + 1 : 1;
-    const firstOrder = current.data.orders?.[0];
-    const totalQty = firstOrder ? firstOrder.products.reduce((s, x) => s + (+x.quantity || 0), 0) : 0;
-    packed[t] = {
-      parcel,
-      at: new Date().toISOString(),
-      order_code: firstOrder?.order_code || "",
-      product_name: firstOrder?.products?.[0] ? dispName(firstOrder.products[0]) : "",
-      qty: totalQty
-    };
-    showAlert(`📦 KIỆN SỐ <span class="text-4xl align-middle">${parcel}</span><br><span class="text-sm font-normal">Ghi ngay số ${parcel} lên phiếu / kiện hàng này.</span>`, "bg-green-600 text-white text-lg");
-    okSound();
-    $("btnPacked").textContent = `✅ ĐÃ ĐÓNG RỒI — KIỆN SỐ ${parcel} (bấm để huỷ đánh dấu)`;
-    // Cập nhật badge trạng thái ngay trên thẻ đang xem (không render lại
-    // để giữ nguyên cảnh báo số kiện vừa hiện):
-    document.querySelectorAll("#result .sys-badge").forEach(b => {
-      b.className = "sys-badge inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-extrabold border bg-emerald-100 text-emerald-800 border-emerald-300";
-      b.innerHTML = "<span>✅</span><span>Đã đóng gói — Kiện số " + parcel + "</span>";
-    });
-  }
+  const used = Object.values(packed).filter(p => dayKeyOf(p.at) === todayKey()).map(p => p.parcel);
+  const parcel = used.length ? Math.max(...used) + 1 : 1;
+  const firstOrder = current.data.orders?.[0];
+  const totalQty = firstOrder ? firstOrder.products.reduce((s, x) => s + (+x.quantity || 0), 0) : 0;
+  packed[t] = {
+    parcel,
+    at: new Date().toISOString(),
+    order_code: firstOrder?.order_code || "",
+    product_name: firstOrder?.products?.[0] ? dispName(firstOrder.products[0]) : "",
+    qty: totalQty
+  };
+  showAlert(`📦 KIỆN SỐ <span class="text-4xl align-middle">${parcel}</span><br><span class="text-sm font-normal">Ghi ngay số ${parcel} lên phiếu / kiện hàng này.</span>`, "bg-green-600 text-white text-lg");
+  okSound();
+  updatePackButtons(t, false);
+  // Cập nhật badge trạng thái ngay trên thẻ đang xem (không render lại
+  // để giữ nguyên cảnh báo số kiện vừa hiện):
+  document.querySelectorAll("#result .sys-badge").forEach(b => {
+    b.className = "sys-badge inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-extrabold border bg-emerald-100 text-emerald-800 border-emerald-300";
+    b.innerHTML = "<span>✅</span><span>Đã đóng gói — Kiện số " + parcel + "</span>";
+  });
   // Không render() lại ở đây: render() sẽ xoá mất cảnh báo số kiện vừa hiện và phát lại âm thanh.
   saveState(); renderPackedList();
+};
+
+/* Hủy đóng gói: popup xác nhận màu đỏ + rung lắc cảnh báo, tránh bấm nhầm */
+$("btnUnpack").onclick = () => {
+  if (!current || !packed[current.tracking]) return;
+  const p = packed[current.tracking];
+  $("confirmUnpackMsg").innerHTML = "Bạn có chắc chắn muốn <b>hủy đóng gói</b> đơn <b>" + esc(current.tracking) + "</b> (đang là <b>kiện số " + p.parcel + "</b>) không?<br>Đơn sẽ quay về trạng thái chưa đóng gói.";
+  $("confirmUnpack").classList.remove("hidden");
+  const card = $("confirmUnpackCard");
+  card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake"); // chạy lại hiệu ứng rung mỗi lần mở
+  try { navigator.vibrate && navigator.vibrate([80, 40, 80]); } catch {}
+};
+$("btnUnpackNo").onclick = () => { $("confirmUnpack").classList.add("hidden"); };
+$("confirmUnpack").addEventListener("click", e => { if (e.target === $("confirmUnpack")) $("confirmUnpack").classList.add("hidden"); });
+$("btnUnpackYes").onclick = () => {
+  if (!current || !packed[current.tracking]) { $("confirmUnpack").classList.add("hidden"); return; }
+  const t = current.tracking, parcel = packed[t].parcel;
+  delete packed[t];
+  saveState(); renderPackedList();
+  $("confirmUnpack").classList.add("hidden");
+  render(current.data, t); // vẽ lại: badge quay về trạng thái trên Sheet, 2 nút cập nhật theo
+  showAlert("↩️ ĐÃ HỦY ĐÓNG GÓI đơn " + esc(t) + " — kiện số " + parcel + " được giải phóng, đơn này chưa đóng gói.", "bg-amber-500 text-white");
 };
 $("btnNext").onclick = async () => {
   // Quét đơn tiếp = tự bật camera luôn, khỏi phải bấm thêm nút "Mở camera".
@@ -818,7 +866,7 @@ $("btnNext").onclick = async () => {
   window.scrollTo({ top: 0, behavior: "smooth" });
   await startScan();
 };
-$("btnClearPacked").onclick = () => { if (confirm("Xoá TOÀN BỘ danh sách đơn đã đóng gói trên máy này (mọi ngày)? Việc này không khôi phục được.")) { packed={}; saveState(); renderPackedList(); $("btnPacked").textContent = "✅ ĐÃ ĐÓNG GÓI XONG"; hideAlert(); } };
+$("btnClearPacked").onclick = () => { if (confirm("Xoá TOÀN BỘ danh sách đơn đã đóng gói trên máy này (mọi ngày)? Việc này không khôi phục được.")) { packed={}; saveState(); renderPackedList(); if (current) updatePackButtons(current.tracking, false); hideAlert(); } };
 
 /* ============ CAMERA SCANNER (QR + Barcode) ============ */
 let scanner = null, scanning = false;
