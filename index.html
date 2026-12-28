@@ -641,6 +641,7 @@ function updatePackButtons(tracking, anyCancelled){
 function showAlert(html, cls){ const a=$("alertBox"); a.className = "rounded-2xl p-4 font-bold text-center pop " + cls; a.innerHTML = html; a.classList.remove("hidden"); }
 function hideAlert(){ $("alertBox").classList.add("hidden"); }
 function openImagePreview(el){
+  if (document.activeElement) document.activeElement.blur();
   const ov = $("imagePreview"), img = $("imagePreviewImg");
   img.src = el.dataset.imgUrl || ""; img.alt = el.dataset.imgName || "";
   ov.classList.remove("hidden"); ov.classList.add("flex");
@@ -829,7 +830,11 @@ async function doLookup(){
 $("btnLookup").onclick = () => { unlockAudio(); doLookup(); };
 $("trackingInput").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); unlockAudio(); doLookup(); } });
 // Súng quét barcode USB/Bluetooth hoạt động như bàn phím + Enter -> input luôn focus là quét được ngay
-document.addEventListener("click", e => { if (!/INPUT|BUTTON|A|SUMMARY/.test(e.target.tagName)) $("trackingInput").focus(); });
+// Ngoại lệ: ấn vào ảnh sản phẩm / lớp ảnh phóng to thì KHÔNG focus lại input, tránh bàn phím điện thoại bật lên che ảnh
+document.addEventListener("click", e => {
+  if (e.target.closest && e.target.closest("#imagePreview, [data-img-url]")) return;
+  if (!/INPUT|BUTTON|A|SUMMARY/.test(e.target.tagName)) $("trackingInput").focus();
+});
 
 $("btnPacked").onclick = () => {
   if (!current || packed[current.tracking]) return;
