@@ -670,30 +670,29 @@ function render(data, tracking){
     card.innerHTML = `
       ${order.products.map(pr => `
         <div class="border-b last:border-b-0">
-          <div class="w-full bg-white p-2.5 sm:p-3 border-b border-slate-100 flex items-center justify-center">
-            ${pr.product_image_url
-              ? `<img src="${esc(pr.product_image_url)}" alt="${esc(dispName(pr))}" class="w-full max-h-80 sm:max-h-96 aspect-square object-contain rounded-xl bg-slate-50" onerror="this.style.display='none';this.nextElementSibling.classList.remove('hidden')">
-                 <div class="hidden w-full h-48 rounded-xl bg-slate-100 flex items-center justify-center text-slate-400 text-sm">Không tải được ảnh</div>`
-              : `<div class="w-full h-48 rounded-xl bg-slate-100 flex items-center justify-center text-slate-400 text-sm">Không có ảnh</div>`
-            }
-          </div>
           <div class="p-3.5 sm:p-4 space-y-2.5">
-            <div>
-              <div class="font-extrabold text-xl sm:text-2xl text-slate-900 leading-snug">${esc(dispName(pr))}</div>
-              <div class="mt-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between gap-3">
-                <span class="text-lg font-bold uppercase text-slate-500 shrink-0">Phân loại</span>
-                <span class="font-bold text-lg text-slate-900 break-words text-right">${esc(dispVar(pr))}</span>
+            <div class="flex gap-3 items-stretch">
+              <div class="w-[104px] shrink-0">
+                ${pr.product_image_url
+                  ? `<img src="${esc(pr.product_image_url)}" alt="${esc(dispName(pr))}" class="w-[104px] h-[118px] object-contain rounded-2xl bg-slate-50 border border-slate-100" onerror="this.style.display='none';this.nextElementSibling.classList.remove('hidden')">
+                     <div class="hidden w-[104px] h-[118px] rounded-2xl bg-slate-100 items-center justify-center text-slate-400 text-xs text-center px-1">Không tải được ảnh</div>`
+                  : `<div class="w-[104px] h-[118px] rounded-2xl bg-slate-100 flex items-center justify-center text-slate-400 text-xs text-center px-1">Không có ảnh</div>`
+                }
+              </div>
+              <div class="flex-1 min-w-0 flex flex-col justify-center gap-2">
+                <div class="font-extrabold text-[22px] text-slate-900 leading-snug">${esc(dispName(pr))}</div>
+                <div class="bg-indigo-50 border-2 border-indigo-300 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                  <span class="text-[11px] font-black uppercase tracking-wide text-indigo-500 shrink-0">Phân loại</span>
+                  <span class="font-black text-[21px] leading-tight text-indigo-900 break-words text-right">${esc(dispVar(pr))}</span>
+                </div>
+                ${costText(pr) ? `
+                <div class="bg-emerald-50 border-2 border-emerald-300 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                  <span class="text-[11px] font-black uppercase tracking-wide text-emerald-600 shrink-0">Giá nhập</span>
+                  <span class="font-black text-[21px] leading-tight text-emerald-800 text-right">${esc(costText(pr))}</span>
+                </div>` : ""}
               </div>
             </div>
-            ${costText(pr) ? `
-            <div class="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 flex items-center justify-between gap-3">
-              <span class="text-lg font-bold uppercase text-emerald-700">Giá nhập</span>
-              <span class="font-extrabold text-lg text-emerald-800">${esc(costText(pr))}</span>
-            </div>` : ""}
-            <div class="bg-orange-50 border-2 border-[#ee4d2d]/30 rounded-xl px-4 py-2 flex items-center justify-between gap-3">
-              <span class="text-lg font-bold uppercase text-slate-600">Số lượng cần lấy</span>
-              <span class="text-lg font-black text-[#ee4d2d]">×${esc(pr.quantity ?? 0)}</span>
-            </div>
+            <div class="rounded-2xl px-3 py-3 text-center text-white font-black text-[44px] leading-[1.1] shadow" style="background:linear-gradient(135deg,#f97316,#dc2626)">Số Lượng x${esc(pr.quantity ?? 0)}</div>
             <div class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between gap-3">
               <span class="text-lg font-bold uppercase text-slate-500">SKU</span>
               <span class="text-lg font-mono font-semibold text-slate-700 break-all text-right">${esc(pr.product_sku||"—")}</span>
