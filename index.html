@@ -171,6 +171,15 @@
   </details>
 </main>
 
+<!-- ẢNH PHÓNG TO: ấn vào ảnh sản phẩm là hiện ảnh to trên nền giao diện bóng mờ,
+     chỉ có ảnh và nút X trên ảnh để đóng (demo v10) -->
+<div id="imagePreview" class="hidden fixed inset-0 z-[90] bg-slate-900/50 backdrop-blur-[7px] items-center justify-center p-[22px]" onclick="if(event.target===this)closeImagePreview()">
+  <div class="relative max-w-[92vw]">
+    <img id="imagePreviewImg" src="" alt="" class="block max-w-full max-h-[85vh] object-contain rounded-[22px] shadow-2xl bg-white">
+    <button type="button" aria-label="Đóng" onclick="closeImagePreview()" class="absolute top-2.5 right-2.5 w-11 h-11 rounded-full bg-slate-900/70 text-white text-xl font-black leading-none">✕</button>
+  </div>
+</div>
+
 <script>
 /* ============ CONFIG ============ */
 const DEFAULTS = {
@@ -631,6 +640,17 @@ function updatePackButtons(tracking, anyCancelled){
 }
 function showAlert(html, cls){ const a=$("alertBox"); a.className = "rounded-2xl p-4 font-bold text-center pop " + cls; a.innerHTML = html; a.classList.remove("hidden"); }
 function hideAlert(){ $("alertBox").classList.add("hidden"); }
+function openImagePreview(el){
+  const ov = $("imagePreview"), img = $("imagePreviewImg");
+  img.src = el.dataset.imgUrl || ""; img.alt = el.dataset.imgName || "";
+  ov.classList.remove("hidden"); ov.classList.add("flex");
+}
+function closeImagePreview(){
+  const ov = $("imagePreview");
+  ov.classList.add("hidden"); ov.classList.remove("flex");
+  $("imagePreviewImg").removeAttribute("src");
+}
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeImagePreview(); });
 
 function render(data, tracking){
   const box = $("result"); box.innerHTML = ""; hideAlert(); stopCancelAlert();
@@ -672,11 +692,11 @@ function render(data, tracking){
         <div class="border-b last:border-b-0">
           <div class="p-3.5 sm:p-4 space-y-2.5">
             <div class="flex gap-3 items-stretch">
-              <div class="w-[104px] shrink-0">
+              <div class="w-[128px] shrink-0">
                 ${pr.product_image_url
-                  ? `<img src="${esc(pr.product_image_url)}" alt="${esc(dispName(pr))}" class="w-[104px] h-[118px] object-contain rounded-2xl bg-slate-50 border border-slate-100" onerror="this.style.display='none';this.nextElementSibling.classList.remove('hidden')">
-                     <div class="hidden w-[104px] h-[118px] rounded-2xl bg-slate-100 items-center justify-center text-slate-400 text-xs text-center px-1">Không tải được ảnh</div>`
-                  : `<div class="w-[104px] h-[118px] rounded-2xl bg-slate-100 flex items-center justify-center text-slate-400 text-xs text-center px-1">Không có ảnh</div>`
+                  ? `<button type="button" class="block w-[128px] cursor-pointer" data-img-url="${esc(pr.product_image_url)}" data-img-name="${esc(dispName(pr))}" onclick="openImagePreview(this)" aria-label="Ấn để xem ảnh phóng to"><img src="${esc(pr.product_image_url)}" alt="${esc(dispName(pr))}" class="w-[128px] h-[146px] object-contain rounded-2xl bg-slate-50 border border-slate-100" onerror="this.parentElement.style.display='none';this.parentElement.nextElementSibling.classList.remove('hidden')"></button>
+                     <div class="hidden w-[128px] h-[146px] rounded-2xl bg-slate-100 items-center justify-center text-slate-400 text-xs text-center px-1">Không tải được ảnh</div>`
+                  : `<div class="w-[128px] h-[146px] rounded-2xl bg-slate-100 flex items-center justify-center text-slate-400 text-xs text-center px-1">Không có ảnh</div>`
                 }
               </div>
               <div class="flex-1 min-w-0 flex flex-col justify-center gap-2">
