@@ -171,6 +171,15 @@
   </details>
 </main>
 
+<!-- ẢNH PHÓNG TO: ấn vào ảnh sản phẩm là hiện ảnh to trên nền giao diện bóng mờ,
+     chỉ có ảnh và nút X trên ảnh để đóng (demo v10) -->
+<div id="imagePreview" class="hidden fixed inset-0 z-[90] bg-slate-900/50 backdrop-blur-[7px] items-center justify-center p-[22px]" onclick="if(event.target===this)closeImagePreview()">
+  <div class="relative max-w-[92vw]">
+    <img id="imagePreviewImg" src="" alt="" class="block max-w-full max-h-[85vh] object-contain rounded-[22px] shadow-2xl bg-white">
+    <button type="button" aria-label="Đóng" onclick="closeImagePreview()" class="absolute top-2.5 right-2.5 w-11 h-11 rounded-full bg-slate-900/70 text-white text-xl font-black leading-none">✕</button>
+  </div>
+</div>
+
 <script>
 /* ============ CONFIG ============ */
 const DEFAULTS = {
@@ -631,6 +640,18 @@ function updatePackButtons(tracking, anyCancelled){
 }
 function showAlert(html, cls){ const a=$("alertBox"); a.className = "rounded-2xl p-4 font-bold text-center pop " + cls; a.innerHTML = html; a.classList.remove("hidden"); }
 function hideAlert(){ $("alertBox").classList.add("hidden"); }
+function openImagePreview(el){
+  if (document.activeElement) document.activeElement.blur();
+  const ov = $("imagePreview"), img = $("imagePreviewImg");
+  img.src = el.dataset.imgUrl || ""; img.alt = el.dataset.imgName || "";
+  ov.classList.remove("hidden"); ov.classList.add("flex");
+}
+function closeImagePreview(){
+  const ov = $("imagePreview");
+  ov.classList.add("hidden"); ov.classList.remove("flex");
+  $("imagePreviewImg").removeAttribute("src");
+}
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeImagePreview(); });
 
 function render(data, tracking){
   const box = $("result"); box.innerHTML = ""; hideAlert(); stopCancelAlert();
@@ -670,30 +691,29 @@ function render(data, tracking){
     card.innerHTML = `
       ${order.products.map(pr => `
         <div class="border-b last:border-b-0">
-          <div class="w-full bg-white p-2.5 sm:p-3 border-b border-slate-100 flex items-center justify-center">
-            ${pr.product_image_url
-              ? `<img src="${esc(pr.product_image_url)}" alt="${esc(dispName(pr))}" class="w-full max-h-80 sm:max-h-96 aspect-square object-contain rounded-xl bg-slate-50" onerror="this.style.display='none';this.nextElementSibling.classList.remove('hidden')">
-                 <div class="hidden w-full h-48 rounded-xl bg-slate-100 flex items-center justify-center text-slate-400 text-sm">Không tải được ảnh</div>`
-              : `<div class="w-full h-48 rounded-xl bg-slate-100 flex items-center justify-center text-slate-400 text-sm">Không có ảnh</div>`
-            }
-          </div>
           <div class="p-3.5 sm:p-4 space-y-2.5">
-            <div>
-              <div class="font-extrabold text-xl sm:text-2xl text-slate-900 leading-snug">${esc(dispName(pr))}</div>
-              <div class="mt-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between gap-3">
-                <span class="text-lg font-bold uppercase text-slate-500 shrink-0">Phân loại</span>
-                <span class="font-bold text-lg text-slate-900 break-words text-right">${esc(dispVar(pr))}</span>
+            <div class="flex gap-3 items-stretch">
+              <div class="w-[128px] shrink-0">
+                ${pr.product_image_url
+                  ? `<button type="button" class="block w-[128px] cursor-pointer" data-img-url="${esc(pr.product_image_url)}" data-img-name="${esc(dispName(pr))}" onclick="openImagePreview(this)" aria-label="Ấn để xem ảnh phóng to"><img src="${esc(pr.product_image_url)}" alt="${esc(dispName(pr))}" class="w-[128px] h-[146px] object-contain rounded-2xl bg-slate-50 border border-slate-100" onerror="this.parentElement.style.display='none';this.parentElement.nextElementSibling.classList.remove('hidden')"></button>
+                     <div class="hidden w-[128px] h-[146px] rounded-2xl bg-slate-100 items-center justify-center text-slate-400 text-xs text-center px-1">Không tải được ảnh</div>`
+                  : `<div class="w-[128px] h-[146px] rounded-2xl bg-slate-100 flex items-center justify-center text-slate-400 text-xs text-center px-1">Không có ảnh</div>`
+                }
+              </div>
+              <div class="flex-1 min-w-0 flex flex-col justify-center gap-2">
+                <div class="font-extrabold text-[22px] text-slate-900 leading-snug">${esc(dispName(pr))}</div>
+                <div class="bg-indigo-50 border-2 border-indigo-300 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                  <span class="text-[11px] font-black uppercase tracking-wide text-indigo-500 shrink-0">Phân loại</span>
+                  <span class="font-black text-[21px] leading-tight text-indigo-900 break-words text-right">${esc(dispVar(pr))}</span>
+                </div>
+                ${costText(pr) ? `
+                <div class="bg-emerald-50 border-2 border-emerald-300 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                  <span class="text-[11px] font-black uppercase tracking-wide text-emerald-600 shrink-0">Giá nhập</span>
+                  <span class="font-black text-[21px] leading-tight text-emerald-800 text-right">${esc(costText(pr))}</span>
+                </div>` : ""}
               </div>
             </div>
-            ${costText(pr) ? `
-            <div class="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 flex items-center justify-between gap-3">
-              <span class="text-lg font-bold uppercase text-emerald-700">Giá nhập</span>
-              <span class="font-extrabold text-lg text-emerald-800">${esc(costText(pr))}</span>
-            </div>` : ""}
-            <div class="bg-orange-50 border-2 border-[#ee4d2d]/30 rounded-xl px-4 py-2 flex items-center justify-between gap-3">
-              <span class="text-lg font-bold uppercase text-slate-600">Số lượng cần lấy</span>
-              <span class="text-lg font-black text-[#ee4d2d]">×${esc(pr.quantity ?? 0)}</span>
-            </div>
+            <div class="rounded-2xl px-3 py-3 text-center text-white font-black text-[44px] leading-[1.1] shadow" style="background:linear-gradient(135deg,#f97316,#dc2626)">Số Lượng x${esc(pr.quantity ?? 0)}</div>
             <div class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between gap-3">
               <span class="text-lg font-bold uppercase text-slate-500">SKU</span>
               <span class="text-lg font-mono font-semibold text-slate-700 break-all text-right">${esc(pr.product_sku||"—")}</span>
@@ -810,7 +830,11 @@ async function doLookup(){
 $("btnLookup").onclick = () => { unlockAudio(); doLookup(); };
 $("trackingInput").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); unlockAudio(); doLookup(); } });
 // Súng quét barcode USB/Bluetooth hoạt động như bàn phím + Enter -> input luôn focus là quét được ngay
-document.addEventListener("click", e => { if (!/INPUT|BUTTON|A|SUMMARY/.test(e.target.tagName)) $("trackingInput").focus(); });
+// Ngoại lệ: ấn vào ảnh sản phẩm / lớp ảnh phóng to thì KHÔNG focus lại input, tránh bàn phím điện thoại bật lên che ảnh
+document.addEventListener("click", e => {
+  if (e.target.closest && e.target.closest("#imagePreview, [data-img-url]")) return;
+  if (!/INPUT|BUTTON|A|SUMMARY/.test(e.target.tagName)) $("trackingInput").focus();
+});
 
 $("btnPacked").onclick = () => {
   if (!current || packed[current.tracking]) return;
